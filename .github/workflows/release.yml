@@ -58,7 +58,7 @@ jobs:
           version=$(jq -r .version manifest.json)
           mkdir -p dist/pkg
           cp -r manifest.json background.js content icons lib popup viewer dist/pkg/
-          cp LICENSE README.md docs/INSTALL.txt dist/pkg/
+          cp LICENSE README.md README.th.md docs/INSTALL.txt dist/pkg/
           (cd dist/pkg && zip -qr ../meet-transcripts-chrome-extension.zip .)
           cp dist/meet-transcripts-chrome-extension.zip "dist/meet-transcripts-chrome-extension-$version.zip"
 

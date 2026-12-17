@@ -3,6 +3,32 @@
 Each version here becomes a release on GitHub, with the extension zip attached, as soon as
 it's pushed to `main` with the matching `version` in `manifest.json`.
 
+## 2.8.0
+
+Bilingual fork: the call's words and their translation, kept automatically in the browser.
+
+- **Speech and translation together.** Each caption line keeps its original text and adds
+  a translation beside it. The default is English → Thai; change the source (or
+  *Detect automatically*) and target in the popup. The translator is Chrome's built-in
+  on-device Translator API (Chrome 138+ on desktop), so there is no API key and no
+  translation server. A first-time language pack can be downloaded with one button in the
+  popup or library; the status line says when that is needed and shows progress.
+- **No Save button, no file needed.** Every spoken line, and every translation as soon as it
+  is ready, is written automatically to the extension's own local database
+  (`chrome.storage.local`). Speech and translations have stable ids and are merged by the
+  recorder, so a caption revision or a speaker rename doesn't lose them. The existing
+  optional Word documents and `library.json` backup keep working; the default still saves
+  them in the background.
+- **Translation is part of the library.** The viewer shows the original above its translation
+  and searches both languages (in a meeting and across the library). Translations are
+  included in Word, Markdown, text and JSON exports, and read back from Word or library
+  imports. Changing the target adds a new language and keeps the earlier translations; a
+  revised caption drops its stale translation and is translated again.
+- **Nothing new leaves the computer.** Chrome downloads the language pack once; translation
+  runs in the extension's service worker. No host permissions or API keys were added.
+  A browser without the built-in API still records the original speech and shows a clear
+  message instead of failing silently.
+
 ## 2.7.2
 
 - **Search the library by date.** "november", "nov 13", "13 November 2026", "2026-11",

@@ -60,6 +60,16 @@
           <div class="actions"><button type="button" id="renameCancel" class="btn">Cancel</button><button type="submit" class="btn primary">Rename</button></div>
         </form>
         <div id="file" class="file"></div>
+        <p id="autoSaved" class="auto-saved"></p>
+        <div id="translation" class="translation" aria-label="Translation">
+          <span id="translationState" class="tx-state" role="status" aria-live="polite"></span>
+          <span class="spacer"></span>
+          <label class="tx-pick">Translate to
+            <select id="translationTarget" aria-label="Translation language"></select>
+          </label>
+          <label class="tx-on"><input id="translationEnabled" type="checkbox"> Auto-translate</label>
+          <button id="translationAction" class="btn" hidden></button>
+        </div>
       </header>
 
       <div class="toolbar">
@@ -106,6 +116,7 @@
   <div id="toast" role="status" aria-live="polite"><span id="toastText"></span><button id="toastAction" hidden></button></div>
 
   <script src="../lib/shared.js"></script>
+  <script src="../lib/translate.js"></script>
   <script src="../lib/docx.js"></script>
   <script src="../lib/docximport.js"></script>
   <script src="viewer.js"></script>

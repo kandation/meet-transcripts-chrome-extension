@@ -2,20 +2,27 @@
 
 ***Nobody knows that you're taking notes.***
 
-[![Download meet-transcripts-chrome-extension.zip](https://img.shields.io/badge/Download-meet--transcripts--chrome--extension.zip-2ea44f?style=for-the-badge&logo=googlechrome&logoColor=white)](https://github.com/saigonosenpai/meet-transcripts-chrome-extension/releases/latest/download/meet-transcripts-chrome-extension.zip)
+> **Bilingual fork.** Based on [saigonosenpai/meet-transcripts-chrome-extension](https://github.com/saigonosenpai/meet-transcripts-chrome-extension).
+> This fork keeps every caption line together with an **on-device translation** in the
+> extension's own local database. English → Thai is the default; change either language
+> in the popup. Speech and translations save automatically — there is no Save button and
+> no file to download to keep them. [อ่านภาษาไทย](README.th.md)
+
+[![Download meet-transcripts-chrome-extension.zip](https://img.shields.io/badge/Download-meet--transcripts--chrome--extension.zip-2ea44f?style=for-the-badge&logo=googlechrome&logoColor=white)](https://github.com/kandation/meet-transcripts-chrome-extension/releases/latest/download/meet-transcripts-chrome-extension.zip)
 &nbsp; then follow the [install steps](#install) below.
 
 > GitHub's green **Code › Download ZIP** works too. The button above is just smaller (only the
 > extension, no source files) and always the latest release.
 
-**Turn every Google Meet, Microsoft Teams and Zoom call into a searchable transcript and a
-Word document, automatically.**
+**Turn every Google Meet, Microsoft Teams and Zoom call into a searchable bilingual
+transcript and an optional Word document, automatically.**
 
 Meeting Transcripts is a free Chrome extension that quietly records the live captions of
-your calls. You don't have to remember to start it. When the call ends it saves a tidy
-`.docx` with who was there, who spoke when, and the possible action items, decisions and
-questions, filed in a folder for each day. No account, no sign-in, no audio recording, no
-servers: everything stays on your computer.
+your calls, then adds a translation next to each line. Both are stored automatically in
+the extension's local library as you talk. When the call ends it can also save a tidy
+`.docx` with who was there, who spoke when, the translation, and the possible action items,
+decisions and questions, filed in a folder for each day. No account, no sign-in, no audio
+recording, no extension servers: everything stays on your computer.
 
 Works with **Google Meet**, **Microsoft Teams** and **Zoom** calls joined in the browser,
 on **Windows and macOS** (and Linux), in Chrome, Edge, Brave, Arc and other Chromium
@@ -30,7 +37,7 @@ browsers.
 The extension isn't on the Chrome Web Store, so you add it to Chrome yourself. It takes
 about two minutes and works the same on Windows and Mac.
 
-**1. Download** [**meet-transcripts-chrome-extension.zip**](https://github.com/saigonosenpai/meet-transcripts-chrome-extension/releases/latest/download/meet-transcripts-chrome-extension.zip)
+**1. Download** [**meet-transcripts-chrome-extension.zip**](https://github.com/kandation/meet-transcripts-chrome-extension/releases/latest/download/meet-transcripts-chrome-extension.zip)
 (always the latest version). GitHub's green **Code › Download ZIP** button works as well:
 it's the full source code, which loads the same way.
 
@@ -89,6 +96,7 @@ If you use git, you can instead clone this repository and select the cloned fold
 - [Screenshots](#screenshots)
 - [Update to a new version](#update-to-a-new-version)
 - [Using it](#using-it)
+- [Bilingual transcripts and the local database](#bilingual-transcripts-and-the-local-database)
 - [Teams and Zoom](#teams-and-zoom)
 - [Where your files go and how they're named](#where-your-files-go-and-how-theyre-named)
 - [Your history is safe: library.json](#your-history-is-safe-libraryjson)
@@ -106,6 +114,12 @@ If you use git, you can instead clone this repository and select the cloned fold
   icon, show it's working.
 - **Google Meet, Teams and Zoom.** One library for all three, each meeting labelled with
   where it happened. Turn any of them off in the popup.
+- **Speech and translation together, saved automatically.** Each line keeps its original
+  words and adds a translation in the target language (English → Thai by default; change
+  it in the popup). Both go straight into the local transcript database — no Save button,
+  no export needed. Translation and language detection use Chrome's built-in on-device
+  AI (Chrome 138+ on desktop), so no API key is needed and no transcript text is sent to a
+  translation server. See [Bilingual transcripts and the local database](#bilingual-transcripts-and-the-local-database).
 - **Saves a Word document per call** to `Downloads/Meeting Transcripts/<date>/`, named so
   you can find it again: `2026-10-11 - Weekly sync - Alice, Bob, Sam Lee.docx`. Calls
   without a title are named after the people in them: `2026-10-11 - Call with Alice, Bob.docx`.
@@ -133,6 +147,13 @@ If you use git, you can instead clone this repository and select the cloned fold
 | The toolbar popup | Dark mode |
 |---|---|
 | ![The popup: recording status, settings, which platforms to record, and the All Transcripts button](docs/screenshots/popup.png) | ![The popup in dark mode](docs/screenshots/popup-dark.png) |
+
+**Bilingual fork:** the original line with its translation underneath, and the new translation
+settings in the popup:
+
+| Speech and translations in the library | Translation settings |
+|---|---|
+| ![A meeting showing each English line with its Thai translation underneath](docs/screenshots/bilingual-viewer.png) | ![Popup with Translate captions automatically, From, To and a status line](docs/screenshots/bilingual-popup.png) |
 
 **In the call**, a pill shows it's recording. Click it to pause, resume, or turn captions on;
 *Show captions* / *Hide captions* switches the captions on screen, and the × hides the pill
@@ -175,7 +196,7 @@ your history back:
 
 **The short version: replace the files, click reload. Don't click Remove.**
 
-1. Download the new [**meet-transcripts-chrome-extension.zip**](https://github.com/saigonosenpai/meet-transcripts-chrome-extension/releases/latest/download/meet-transcripts-chrome-extension.zip),
+1. Download the new [**meet-transcripts-chrome-extension.zip**](https://github.com/kandation/meet-transcripts-chrome-extension/releases/latest/download/meet-transcripts-chrome-extension.zip),
    or run `git pull` if you cloned it. To hear about new versions, click **Watch → Custom →
    Releases** at the top of this page.
 2. Copy the new files **over your existing folder**, the one you selected in step 4 of
@@ -239,6 +260,47 @@ whether you edited the file). If you later rename the call or a speaker, the lib
 *Changed since* and **Update .docx…**, with a choice: **Save as a new copy** (keeps your
 document) or **Replace this document** (your edits in Word are lost).
 
+### Bilingual transcripts and the local database
+
+You do not have to press Save or download a file to keep a call. As you speak, every caption
+line is written to the extension's own local database (`chrome.storage.local`) with its
+speaker, time, original text, and a `translations` object. The line under a meeting's title,
+**✓ Saved automatically in this browser · N lines**, is the record; it updates while the
+call is still going.
+
+When **Translate captions automatically** is on (the default), the service worker translates
+each new or revised line in the background using Chrome's built-in on-device **Translator**
+API and attaches the result to the same line. It also uses the on-device **Language Detector**
+when **From** is set to *Detect automatically*. English → Thai is the default: change **From**
+and **To** in the popup at any time. Choosing a new **To** language keeps the translations
+already made in other languages and adds the new one.
+
+- **Chrome 138 or newer on desktop** has the on-device translation APIs (Edge 148+ too;
+  availability in other Chromium browsers varies). If they are unavailable, the original
+  speech is still recorded and saved; the translation bar says what is missing.
+- **A language pack is downloaded once** by Chrome the first time a language pair is used.
+  If Chrome needs your click for that, the popup and the bar under the meeting title show
+  **Download language pack**. The status turns to progress, then the pending lines translate
+  automatically. After that the pair works offline; no API key or account is involved and
+  the transcript text never goes to a translation service.
+- **A changed caption is re-translated.** When speech recognition revises a line, only that
+  line's old translation is dropped; every unchanged line keeps its translation. The
+  recorder and translator merge their writes, so saving a call mid-translation doesn't lose
+  either the speech or the translation.
+- **Use the call's normal captions.** If you turn on Google Meet's own *Translate speech*,
+  the page shows only the translated captions and the original words are no longer visible
+  to the extension. This fork translates the normal captions locally instead, so both
+  languages can be kept.
+- **Translations travel with the transcript.** They appear under each original line in
+  the library and can be searched there and across meetings. Word, Markdown, plain-text and
+  JSON exports include them; importing a `library.json` or one of this fork's Word files
+  brings them back. **Copy for AI** copies them too.
+
+The automatic `.docx` and `library.json` backups still work in the background exactly as
+before (turn off **Save each call as a .docx** if you only want the copy inside Chrome). The
+database is per browser profile. To take it to another computer, use **Export** / **Import**
+as described below.
+
 ### Settings (in the popup)
 
 | Setting | What it does |
@@ -249,6 +311,8 @@ document) or **Replace this document** (your edits in Word are lost).
 | Record calls in | Google Meet, Microsoft Teams, Zoom: turn off any you don't want recorded |
 | Save each call as a .docx | Turn automatic saving on or off |
 | Show folder | Opens `Meeting Transcripts` in Explorer / Finder |
+| Translate captions automatically | On by default. Saves the original and its translation for every new line, in the background. Speech is still saved when this is off |
+| From / To | The speaker language and the language to translate into. *Detect automatically* uses Chrome's on-device Language Detector. English → Thai is the default |
 
 ### The library (All Transcripts)
 
@@ -267,6 +331,10 @@ document) or **Replace this document** (your edits in Word are lost).
 - **Chat messages** (Google Meet): what's typed in the call's chat while its panel is open
   appears in the transcript at the time it was sent, marked *Chat*, and in the Word document.
 - **Find** within the transcript.
+- **Translations** appear under each original line and are searchable too (also from the
+  library search). The bar under the meeting title shows how many lines are translated
+  into the chosen language, lets you switch target language, and offers the one-time
+  language pack download when Chrome needs it.
 - **Copy for AI** copies the transcript with a prompt asking for a summary, key points,
   action items and open questions. Paste into any AI chat.
 - **Export** as Word, Markdown, plain text or JSON, or copy the transcript.
@@ -299,7 +367,7 @@ people in them.
 Teams and Zoom change their pages from time to time. If a call isn't being picked up, the
 popup offers **Captions not being picked up? Copy a report**. It copies a description of
 the page's layout around the captions (never what anyone said) that you can paste into a
-[GitHub issue](https://github.com/saigonosenpai/meet-transcripts-chrome-extension/issues),
+[GitHub issue](https://github.com/kandation/meet-transcripts-chrome-extension/issues),
 so it can be fixed in the next version.
 
 ## Where your files go and how they're named
@@ -402,8 +470,9 @@ delete it once it's imported.
   table below), and only records while you're in a call there.
 - It reads the captions the call displays in **your** browser. It doesn't record audio or
   video.
-- Nothing leaves your computer: no servers, no analytics, no accounts. Files go to your
-  Downloads folder and data stays in Chrome's local storage.
+- The extension sends nothing away: no servers, no analytics, no accounts. Files go to
+  your Downloads folder and transcript data stays in Chrome's local storage. Translation
+  runs on-device through Chrome; Chrome may download its language pack once.
 - Turning captions on is only visible to you. Other people in the call aren't notified,
   and the in-call pill is only in your own browser window.
 - **Be considerate:** what others say in a meeting is theirs too. In some places everyone
@@ -440,6 +509,17 @@ meeting at teams.microsoft.com; in Zoom, choose **Join from your browser**.
 It records whatever the call captions. Set the caption language in the call's settings to
 match the conversation. Accuracy is the platform's speech recognition; expect the usual
 errors with names and jargon. Renaming a speaker fixes the names.
+
+**How do I get both the original words and a translation?**
+They are saved together automatically. English → Thai is the default; change **From** and
+**To** under **Translation** in the popup, or set **From** to *Detect automatically*. If
+Chrome needs a language pack the first time, the popup or the bar under the meeting title
+offers a one-time **Download language pack** button. No account or API key is needed.
+
+**Do I have to click Save or download a file to keep a call?**
+No. Every line and its translation go straight into the extension's local database
+(`chrome.storage.local`) while the call happens. The `.docx` and `library.json` files in
+Downloads are optional extra backups, made automatically in the background.
 
 **What if Chrome or the call is in another language (not English)?**
 Recording works in any language. In **Google Meet** everything works too: captions are
@@ -480,7 +560,7 @@ The host or account admin can turn them on in the Zoom web portal's meeting sett
 
 **Teams or Zoom shows captions but nothing is recorded.** Their page has probably changed.
 Open the popup in that tab and click **Captions not being picked up? Copy a report**, then
-paste it into a [GitHub issue](https://github.com/saigonosenpai/meet-transcripts-chrome-extension/issues).
+paste it into a [GitHub issue](https://github.com/kandation/meet-transcripts-chrome-extension/issues).
 The report describes the page's layout only, never the captions.
 
 **Files aren't being saved, or a Save dialog appears every time.** Chrome's *Ask where to
@@ -507,7 +587,7 @@ keeps happening.
 ## Version history
 
 What changed in each version is in [CHANGELOG.md](CHANGELOG.md) and on the
-[Releases](https://github.com/saigonosenpai/meet-transcripts-chrome-extension/releases) page.
+[Releases](https://github.com/kandation/meet-transcripts-chrome-extension/releases) page.
 
 ## For developers
 

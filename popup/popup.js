@@ -149,6 +149,99 @@ async function renderStats() {
   $("statsDetail").textContent = meetings.length ? parts.join(" · ") + "." : "";
 }
 
+
+// --- local on-device translation -----------------------------------------------------------
+//
+// Captions and translations live in chrome.storage.local: both are saved automatically as
+// the call happens, and a translation waits there even when the popup is closed. These
+// controls only say where the translation goes and offer the one click a language pack may
+// need the first time.
+
+let preparingPack = false;
+
+function fillLanguageSelects() {
+  const from = $("translateFrom"), to = $("translateTo");
+  from.append(new Option("Detect automatically", "auto"));
+  for (const language of MT_TX.LANGUAGES) {
+    from.append(new Option(language.native, language.code));
+    to.append(new Option(language.native, language.code));
+  }
+}
+
+async function renderTranslation() {
+  const s = await MT.getSettings();
+  $("translateEnabled").checked = s.translateEnabled !== false;
+  $("translateFrom").value = s.translateFrom;
+  $("translateTo").value = s.translateTo;
+  const { translationStatus: st = null } = await chrome.storage.local.get("translationStatus");
+  const status = st && st.to === s.translateTo ? st : null;
+  const state = status && status.state;
+  const lang = MT_TX.languageName(s.translateTo);
+  let text = "", action = "", label = "";
+  if (s.translateEnabled === false) {
+    text = "Automatic translation is off. Your speech is still saved; turn this on to add a translation to every new line.";
+  } else if (!MT_TX.hasTranslator()) {
+    text = "On-device translation needs Chrome 138 or newer on desktop. Your speech is still saved.";
+  } else if (state === "downloading") {
+    text = `Downloading the ${lang} language pack… ${status.loaded == null ? 0 : status.loaded}%`;
+  } else if (state === "needs-download") {
+    const source = status.from && MT_TX.isLanguage(status.from) ? MT_TX.languageName(status.from) : "the speaker language";
+    text = `One-time language pack download needed for ${source} → ${lang}.`;
+    action = "download"; label = "Download language pack";
+  } else if (state === "working") {
+    text = `Translating new lines into ${lang}…`;
+  } else if (state === "unsupported" || state === "unavailable") {
+    text = status.error || "Chrome can't translate this language pair on this device.";
+    action = "download"; label = "Try again";
+  } else if (state === "error") {
+    text = `Translation paused: ${status.error || "unknown error"}`;
+    action = "download"; label = "Try again";
+  } else if (state === "ready") {
+    text = `Translation is on. Speech and its ${lang} translation are saved automatically in this browser.`;
+  } else {
+    text = `New captions will be translated into ${lang} on this device. Speech and translation are both saved automatically in this browser.`;
+  }
+  $("translationNote").textContent = text;
+  const btn = $("translationAction");
+  btn.hidden = !action;
+  if (action) { btn.dataset.action = action; $("translationActionLabel").textContent = label; btn.disabled = preparingPack; }
+}
+
+// Chrome needs a user gesture the first time a language pack is created. This runs in the
+// popup, where the Download button was just clicked, then asks the worker to translate again.
+async function prepareLanguagePackFromPopup() {
+  if (preparingPack) return;
+  const s = await MT.getSettings();
+  const { translationStatus: st } = await chrome.storage.local.get("translationStatus");
+  let from = st && st.to === s.translateTo && st.from && st.from !== "auto" ? st.from : null;
+  if (!from) {
+    let sample = "";
+    for (const m of (await MT.listMeetings()).slice(0, 5)) {
+      const entries = await MT.getTranscript(m.id);
+      sample += " " + entries.map((e) => e.text).join(" ");
+      if (sample.length > 2500) break;
+    }
+    from = sample.trim() ? await MT_TX.detectLanguage(sample.slice(0, 3000)) : (s.translateTo === "en" ? "th" : "en");
+  }
+  from = MT_TX.normalizedLanguage(from);
+  if (!from || !MT_TX.isLanguage(from)) { $("translationNote").textContent = "Couldn't tell the speaker language. Choose From above, then try again."; return; }
+  preparingPack = true;
+  const btn = $("translationAction"); btn.disabled = true;
+  let last = -1;
+  try {
+    await MT_TX.getTranslator(from, s.translateTo, (loaded) => {
+      const pct = Math.round(Math.max(0, Math.min(1, loaded)) * 100);
+      if (pct !== last) { last = pct; $("translationNote").textContent = `Downloading the ${MT_TX.languageName(s.translateTo)} language pack… ${pct}%`; }
+    });
+    await chrome.runtime.sendMessage({ type: "translationPrepared", from, to: s.translateTo });
+    $("translationNote").textContent = `Language pack ready — speech and its ${MT_TX.languageName(s.translateTo)} translation are saved automatically in this browser.`;
+  } catch (err) {
+    $("translationNote").textContent = "Couldn't get the language pack: " + (err.message || err);
+  } finally {
+    preparingPack = false; btn.disabled = false;
+  }
+}
+
 async function init() {
   $("version").textContent = "v" + chrome.runtime.getManifest().version;
   const s = await MT.getSettings();
@@ -194,6 +287,33 @@ async function init() {
     chrome.tabs.create({ url: chrome.runtime.getURL("viewer/viewer.html#" + encodeURIComponent(current.meetingId)) });
   });
   $("openViewer").addEventListener("click", () => chrome.tabs.create({ url: chrome.runtime.getURL("viewer/viewer.html") }));
+
+  fillLanguageSelects();
+  $("translateEnabled").addEventListener("change", async (e) => {
+    await MT.saveSettings({ translateEnabled: e.target.checked });
+    chrome.runtime.sendMessage({ type: "translationNow" });
+    renderTranslation();
+  });
+  $("translateFrom").addEventListener("change", async (e) => {
+    await MT.saveSettings({ translateFrom: e.target.value });
+    chrome.runtime.sendMessage({ type: "translationNow" });
+    renderTranslation();
+  });
+  $("translateTo").addEventListener("change", async (e) => {
+    await MT.saveSettings({ translateTo: e.target.value });
+    chrome.runtime.sendMessage({ type: "translationNow" });
+    renderTranslation();
+  });
+  $("translationAction").addEventListener("click", async () => {
+    const action = $("translationAction").dataset.action;
+    if (action === "download") await prepareLanguagePackFromPopup();
+    else if (action === "retry") { chrome.runtime.sendMessage({ type: "retryTranslation" }); renderTranslation(); }
+  });
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === "local" && (changes.translationStatus || changes.settings)) renderTranslation();
+  });
+  renderTranslation();
+  if (s.translateEnabled !== false) chrome.runtime.sendMessage({ type: "translationNow" }).catch(() => {});
 
   $("autoSave").checked = s.autoSave;
   $("autoSave").addEventListener("change", (e) => MT.saveSettings({ autoSave: e.target.checked }));

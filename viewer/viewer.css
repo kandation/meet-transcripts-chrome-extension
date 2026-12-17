@@ -309,3 +309,18 @@ mark { background: var(--hit); color: inherit; border-radius: 0.1875rem; padding
 
 /* What a date search matched ("Calls in November 2026 · 6"). */
 #list .day.note { padding-top: 0.5rem; color: var(--accent); text-transform: none; letter-spacing: 0; font-size: 0.75rem; }
+
+/* Automatic local database + bilingual transcript controls under the meeting header. */
+.auto-saved { margin: 0.5rem 0 0; font-size: 0.75rem; color: var(--secondary); }
+.translation { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.65rem; margin-top: 0.625rem;
+  padding: 0.45rem 0.625rem; border-radius: 0.625rem; background: var(--fill); font-size: 0.8125rem; }
+.translation .tx-state { flex: 1 1 14rem; min-width: 0; color: var(--secondary); line-height: 1.4; }
+.translation .spacer { display: none; }
+.tx-pick, .tx-on { display: inline-flex; align-items: center; gap: 0.375rem; white-space: nowrap; font-size: 0.75rem; color: var(--secondary); }
+.tx-pick select { height: 1.75rem; max-width: 9.5rem; padding: 0 0.35rem; border: 0; border-radius: 0.4rem;
+  background: var(--bg); color: var(--label); font: inherit; font-size: 0.75rem; }
+.tx-on input { width: 0.9375rem; height: 0.9375rem; margin: 0; accent-color: var(--accent); }
+#translationAction { height: 1.75rem; font-size: 0.75rem; }
+.turn p.translation { margin-top: 0.2rem; padding-left: 0.625rem; border-left: 2px solid var(--accent-soft);
+  color: var(--secondary); font-size: 0.9rem; line-height: 1.55; }
+@media (max-width: 520px) { .tx-pick, .tx-on { flex: 1 1 auto; } .tx-pick select { flex: 1; max-width: none; min-width: 0; } }

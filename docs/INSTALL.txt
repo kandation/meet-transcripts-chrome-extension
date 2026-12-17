@@ -17,8 +17,14 @@ MEETING TRANSCRIPTS - HOW TO INSTALL
 5. Pin it: click the puzzle-piece icon in Chrome's toolbar, then the pin
    next to Meeting Transcripts.
 
+6. Translations use Chrome's built-in on-device translator (Chrome desktop
+   138 or newer). English to Thai is the default; change From/To under
+   Translation in the popup. If Chrome needs a language pack the first time,
+   click Download language pack. Speech and translations save automatically
+   in the extension; no Save click is needed.
+
 UPDATING: copy the new version's files over this folder (replace all), then
 click the reload arrow on the extension in chrome://extensions.
 Don't click Remove: that deletes your transcript history from Chrome.
 
-Full instructions: https://github.com/saigonosenpai/meet-transcripts-chrome-extension#readme
+Full instructions: https://github.com/kandation/meet-transcripts-chrome-extension#readme

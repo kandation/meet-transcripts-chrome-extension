@@ -1,4 +1,4 @@
-importScripts("lib/shared.js", "lib/docx.js");
+importScripts("lib/shared.js", "lib/docx.js", "lib/translate.js");
 
 // --- toolbar badge ------------------------------------------------------------------------
 
@@ -162,6 +162,161 @@ async function migrateFiles() {
 }
 migrateFiles();
 
+// --- bilingual transcripts: speech stays in the library, translation is added beside it ---
+//
+// Every transcribed line lives in chrome.storage.local (the extension's own database): original
+// `text` plus a `translations` map keyed by language. There is no Save button and no file to
+// remember to download. When a new or changed line is stored, this worker translates it in the
+// background with Chrome's on-device Translator API. Nothing is sent to a translation server.
+//
+// Translation settings (in the popup / library): translateEnabled, translateFrom, translateTo.
+// The status under `translationStatus` is only for the UI: working, downloading, ready, or a
+// clear reason why a language pack download or another one-time action is needed.
+
+const TX_BATCH = 40;       // lines per pass; more are queued right after, so the worker stays responsive
+const TX_DELAY = 1200;     // let caption recognition settle before translating a revised line
+const tx = { running: false, again: false, all: false, dirty: new Set(), blocked: new Map(), lastStatus: "" };
+let txTimer = null;
+
+async function setTranslationStatus(status) {
+  const json = JSON.stringify(status);
+  if (json === tx.lastStatus) return;
+  tx.lastStatus = json;
+  try { await chrome.storage.local.set({ translationStatus: status }); } catch {}
+}
+
+// `ids` is "*" for every meeting, an array of meeting ids, or null for just a wake-up.
+function queueTranslation(ids = "*", delay = TX_DELAY) {
+  if (ids === "*") tx.all = true;
+  else if (Array.isArray(ids)) for (const id of ids) if (id) tx.dirty.add(id);
+  if (txTimer) clearTimeout(txTimer);
+  txTimer = setTimeout(() => { txTimer = null; runTranslationQueue().catch(() => {}); }, Math.max(0, delay));
+}
+
+function translationFailure(err, from, to) {
+  const name = (err && err.name) || "";
+  const message = (err && err.message) || String(err || "Translation failed");
+  // A language pack that hasn't been downloaded needs one click with user activation. The
+  // popup/library shows Download, which creates the translator in that page and retries here.
+  if (name === "NotAllowedError") return { state: "needs-download", from, to, error: message, at: Date.now() };
+  if (name === "NotSupportedError") return { state: "unavailable", from, to, error: message, at: Date.now() };
+  return { state: "error", from, to, error: message, at: Date.now() };
+}
+
+async function runTranslationQueue() {
+  if (tx.running) { tx.again = true; return; }
+  tx.running = true;
+  try {
+    const s = await MT.getSettings();
+    const all = tx.all; tx.all = false;
+    const ids = [...tx.dirty]; tx.dirty.clear();
+    if (!s.translateEnabled) { await setTranslationStatus({ state: "disabled", at: Date.now() }); return; }
+    const to = s.translateTo;
+    if (!MT_TX.isLanguage(to)) { await setTranslationStatus({ state: "error", to, error: "Unsupported target language", at: Date.now() }); return; }
+    if (!MT_TX.hasTranslator()) {
+      await setTranslationStatus({ state: "unsupported", to, at: Date.now(),
+        error: "On-device translation needs Chrome desktop 138 or newer (or Edge 148 or newer)." });
+      return;
+    }
+    const meetings = await MT.listMeetings();
+    const scope = all ? meetings : meetings.filter((m) => ids.includes(m.id));
+    let stop = false, more = false, didWork = false, totalPatches = 0;
+    for (const meta of scope) {
+      if (stop) break;
+      let entries = await MT.getTranscript(meta.id);
+      if (!entries.length) continue;
+      if (entries.some((e) => !e.id)) {
+        await MT.saveMeeting(meta, entries); // older lines get stable ids, keeping their translations
+        entries = await MT.getTranscript(meta.id);
+      }
+      const missing = entries.filter((e) => e.text && !(e.translations && e.translations[to]));
+      if (!missing.length) continue;
+      const patches = [];
+      let processed = 0;
+      for (const e of missing) {
+        if (processed >= TX_BATCH) { more = true; break; }
+        let from = s.translateFrom === "auto" ? await MT_TX.detectLanguage(e.text) : MT_TX.normalizedLanguage(s.translateFrom);
+        if (!from || !MT_TX.isLanguage(from)) {
+          await setTranslationStatus({ state: "error", to, error: "Unsupported source language", at: Date.now() });
+          stop = true; break;
+        }
+        if (from === to) { // already in the language they want: nothing to translate, but mark it done
+          patches.push({ id: e.id, text: e.text, to, tr: { text: e.text, from, same: true, at: Date.now() } });
+          processed++; continue;
+        }
+        const key = from + "|" + to;
+        const blocked = tx.blocked.get(key);
+        if (blocked) { await setTranslationStatus(blocked); stop = true; break; }
+        const avail = await MT_TX.availability(from, to);
+        if (avail === "no-api") {
+          await setTranslationStatus({ state: "unsupported", from, to, at: Date.now() }); stop = true; break;
+        }
+        if (avail === "unavailable") {
+          const st = { state: "unavailable", from, to, at: Date.now(),
+            error: "Chrome can't translate " + MT_TX.languageName(from) + " to " + MT_TX.languageName(to) + " on this device." };
+          tx.blocked.set(key, st); await setTranslationStatus(st); stop = true; break;
+        }
+        await setTranslationStatus({ state: "working", from, to });
+        try {
+          let lastProgress = -1;
+          const translator = await MT_TX.getTranslator(from, to, (loaded) => {
+            const pct = Math.round(Math.max(0, Math.min(1, loaded)) * 100);
+            if (pct === lastProgress) return; lastProgress = pct;
+            setTranslationStatus({ state: "downloading", from, to, loaded: pct });
+          });
+          const text = await translator.translate(e.text);
+          const clean = typeof text === "string" ? text.trim().replace(/\s+/g, " ") : "";
+          if (!clean) throw new Error("The translator returned an empty result.");
+          patches.push({ id: e.id, text: e.text, to, tr: { text: clean, from, at: Date.now() } });
+          processed++;
+        } catch (err) {
+          const st = translationFailure(err, from, to);
+          tx.blocked.set(key, st); await setTranslationStatus(st); stop = true; break;
+        }
+      }
+      if (patches.length) {
+        // Translation can take a while, and the recorder may have saved more lines in the
+        // meantime. Re-read and only attach a translation to the exact line it was made from.
+        const latest = await MT.getTranscript(meta.id);
+        let changed = false;
+        for (const p of patches) {
+          const entry = latest.find((x) => x.id === p.id && x.text === p.text);
+          if (!entry || (entry.translations && entry.translations[p.to])) continue;
+          entry.translations = { ...(entry.translations || {}), [p.to]: p.tr };
+          changed = true;
+        }
+        if (changed) {
+          const fresh = (await MT.listMeetings()).find((m) => m.id === meta.id) || meta;
+          await MT.saveMeeting(fresh, latest);
+          totalPatches += patches.length; didWork = true;
+          await setTranslationStatus({ state: "working", from: s.translateFrom, to });
+        }
+      }
+    }
+    if (!stop) {
+      if (didWork) await setTranslationStatus({ state: "ready", to, from: s.translateFrom, translated: totalPatches, at: Date.now() });
+      if (more) queueTranslation(scope.map((m) => m.id), 100);
+    }
+  } catch (err) {
+    let to = "";
+    try { to = (await MT.getSettings()).translateTo; } catch {}
+    await setTranslationStatus({ state: "error", to, error: (err && err.message) || String(err), at: Date.now() });
+  } finally {
+    tx.running = false;
+    if (tx.again) { tx.again = false; queueTranslation(null, 100); }
+  }
+}
+
+const TX_SETTINGS = ["translateEnabled", "translateTo", "translateFrom"];
+function translationSettingsChanged(change) {
+  const before = change.oldValue || {}, after = change.newValue || {};
+  return TX_SETTINGS.some((k) => before[k] !== after[k]);
+}
+
+chrome.runtime.onStartup.addListener(() => queueTranslation("*", 2500));
+// Catch translations missed while the worker was asleep (e.g. after a browser restart).
+queueTranslation("*", 2500);
+
 // --- library.json: the history, kept in the folder ---------------------------------------
 //
 // Downloads/Meeting Transcripts/library.json holds every meeting (title, participants, every
@@ -176,7 +331,8 @@ migrateFiles();
 
 const LIBRARY_FILE = FOLDER + "/library.json";
 const INTERIM_FILE = FOLDER + "/library (since reinstall).json";
-const BACKED_UP = ["hideCaptions", "myName", "autoSave", "showIndicator", "platforms", "nameMap"]; // not "paused": that's momentary
+const BACKED_UP = ["hideCaptions", "myName", "autoSave", "showIndicator", "platforms", "nameMap",
+  "translateEnabled", "translateFrom", "translateTo"]; // not "paused": that's momentary
 let libraryTimer = null;
 
 async function writeLibraryFile() {
@@ -228,7 +384,13 @@ async function writeLibraryFile() {
 const isHistoryKey = (k) => k === "meetings" || k === "settings" || k === "libraryReady" || k.startsWith("t:") || k.startsWith("f:");
 
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area !== "local" || !Object.keys(changes).some(isHistoryKey)) return;
+  if (area !== "local") return;
+  // Speech changed: translate the new or revised lines in the background. Changing where
+  // translations go/source from retries any pairs that were waiting for a language pack.
+  if (changes.settings && translationSettingsChanged(changes.settings)) { tx.blocked.clear(); queueTranslation("*", 50); }
+  const changedTranscripts = Object.keys(changes).filter((k) => k.startsWith("t:")).map((k) => k.slice(2));
+  if (changedTranscripts.length) queueTranslation(changedTranscripts, TX_DELAY);
+  if (!Object.keys(changes).some(isHistoryKey)) return;
   if (changes.settings && !changes.meetings && !Object.keys(changes).some((k) => k.startsWith("t:"))) {
     const before = changes.settings.oldValue || {}, after = changes.settings.newValue || {};
     if (!BACKED_UP.some((k) => JSON.stringify(before[k]) !== JSON.stringify(after[k]))) return; // only "paused" moved
@@ -335,6 +497,14 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       saveDoc(msg.id, { manual: true, mode: msg.mode })
         .then((r) => reply({ ok: true, result: r }), (e) => reply({ ok: false, error: e.message }));
       return true;
+    case "translationNow": // the popup/library opened: make sure anything pending is queued
+      queueTranslation("*", 0);
+      return false;
+    case "translationPrepared": // a language pack was just downloaded in a page with a click
+    case "retryTranslation":
+      tx.blocked.clear();
+      queueTranslation("*", 0);
+      return false;
     case "openDownloadSettings":
       chrome.tabs.create({ url: "chrome://settings/downloads" });
       return false;

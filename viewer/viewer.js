@@ -9,6 +9,8 @@ let filter = "all";
 let query = "";
 let libQuery = "";
 let libIndex = null;  // id -> lowercased transcript text, built on first library search
+let prefs = null;     // settings (translation language and switches)
+let txStatus = null;  // background worker's last translation status, for progress/errors
 
 const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 
@@ -57,7 +59,8 @@ async function buildIndex() {
   libIndex = {};
   for (const m of meetings) {
     libIndex[m.id] = (MT.title(m) + " " + (m.speakers || []).join(" ") + " " +
-      (all["t:" + m.id] || []).map((e) => e.text).join(" ")).toLowerCase();
+      (all["t:" + m.id] || []).map((e) => e.text + " " +
+        Object.values(e.translations || {}).map((t) => t && t.text || "").join(" ")).join(" ")).toLowerCase();
   }
 }
 
@@ -133,6 +136,8 @@ function renderMeeting() {
   const colors = speakerColors();
   $("title").textContent = MT.title(current);
   $("meta").textContent = `${MT.platformName(current)} · ${MT.dateTime(current.startedAt)} · ${MT.duration(current)}`;
+  const spoken = entries.filter((e) => e && e.text).length;
+  $("autoSaved").textContent = `✓ Saved automatically in this browser · ${spoken} line${spoken === 1 ? "" : "s"}`;
 
   // Talk share by word count.
   const wordsBy = {};
@@ -151,6 +156,7 @@ function renderMeeting() {
 
   renderTranscript();
   renderFile();
+  renderTranslation();
 }
 
 const DOC_ICON = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 1.5h-5a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h7a1 1 0 0 0 1-1V4.5z"/><path d="M9.5 1.5v3h3M5.5 8.5h5M5.5 11h5"/></svg>`;
@@ -176,7 +182,7 @@ async function renderFile() {
   } else if (current.importedFrom) {
     html += `<span class="doc" title="${esc(current.importedFrom)}">${DOC_ICON}<span>Restored from <b>${esc(current.importedFrom)}</b></span></span>`;
   } else {
-    html += `<span class="doc">${DOC_ICON}<span>Not saved as a Word document yet</span></span>`;
+    html += `<span class="doc">${DOC_ICON}<span>No Word copy yet — the transcript is saved in this browser</span></span>`;
   }
   // A finished call's document may hold the user's edits: rewriting it is a choice, not a click.
   const settled = MT.isSettled(current, f);
@@ -216,6 +222,8 @@ async function renderFile() {
 function renderTranscript() {
   const colors = speakerColors();
   const q = query.toLowerCase();
+  const target = prefs && prefs.translateTo;
+  const translated = (l) => (target && MT.translationText(l, target)) || "";
   let turns;
   if (filter === "all") {
     turns = q ? [...MT.groupTurns(entries), ...MT.chatItems(current)].sort((a, b) => a.ts - b.ts)
@@ -224,7 +232,8 @@ function renderTranscript() {
     // Sentence-level filters: each matching sentence stands on its own.
     turns = MT.highlights(entries, filter).map((h) => ({ speaker: h.speaker, ts: h.ts, lines: [{ text: h.text }] }));
   }
-  if (q) turns = turns.filter((t) => t.lines.some((l) => l.text.toLowerCase().includes(q)) || t.speaker.toLowerCase().includes(q));
+  if (q) turns = turns.filter((t) => t.lines.some((l) => l.text.toLowerCase().includes(q) ||
+    translated(l).toLowerCase().includes(q)) || t.speaker.toLowerCase().includes(q));
   const count = turns.filter((t) => t.kind !== "gap").length;
 
   const note = $("filterNote");
@@ -242,9 +251,100 @@ function renderTranscript() {
       `<time title="${esc(new Date(t.ts).toLocaleTimeString())}">${MT.clock(t.ts - current.startedAt)}</time>` +
       `${t.kind === "chat" ? '<span class="chat-pill" title="Typed in the call\'s chat">Chat</span>' : ""}` +
       `${isLive ? '<span class="live-pill">Live</span>' : ""}</div>` +
-      `<p>${highlight(t.lines.map((l) => l.text).join(" "))}</p></div></div>`;
+      `<p class="said">${highlight(t.lines.map((l) => l.text).join(" "))}</p>` +
+      (t.lines.some((l) => translated(l)) ? `<p class="translation" lang="${esc(target)}">${highlight(t.lines.map(translated).filter(Boolean).join(" "))}</p>` : "") +
+      `</div></div>`;
   }).join("") || `<div class="empty-state"><strong>Nothing here</strong>${
     q ? "No lines match your search." : "No sentences matched this filter."}</div>`;
+}
+
+function fillLanguageSelect() {
+  const sel = $("translationTarget");
+  for (const language of MT_TX.LANGUAGES) sel.append(new Option(language.native, language.code));
+}
+
+// The small bar under the meeting header: how much is translated, which language, and the
+// one action worth offering (turn on, download a language pack once, or retry).
+function renderTranslation() {
+  if (!prefs || !current) return;
+  const target = prefs.translateTo;
+  const sel = $("translationTarget");
+  if (sel.value !== target) sel.value = target;
+  $("translationEnabled").checked = prefs.translateEnabled !== false;
+  const total = entries.filter((e) => e && e.text).length;
+  const done = entries.filter((e) => e && e.translations && e.translations[target]).length;
+  const lang = MT_TX.languageName(target);
+  const st = txStatus && txStatus.to === target ? txStatus : null;
+  const state = st && st.state;
+  let text = "", action = "", label = "";
+  if (prefs.translateEnabled === false) { text = "Automatic translation is off."; action = "enable"; label = "Turn on"; }
+  else if (!MT_TX.hasTranslator()) text = "On-device translation needs Chrome 138 or newer on desktop.";
+  else if (state === "working") text = total ? `Translating into ${lang}… ${done}/${total}` : `Translating into ${lang}…`;
+  else if (state === "downloading") text = `Downloading the ${lang} language pack… ${st.loaded == null ? 0 : st.loaded}%`;
+  else if (state === "needs-download") {
+    const from = st.from && MT_TX.isLanguage(st.from) ? MT_TX.languageName(st.from) : "the source language";
+    text = `One-time language pack needed for ${from} → ${lang}.`; action = "download"; label = "Download language pack";
+  } else if (state === "unsupported") text = st.error || "On-device translation isn't available in this browser.";
+  else if (state === "unavailable") { text = st.error || `Chrome can't translate into ${lang} on this device.`; action = "download"; label = "Try again"; }
+  else if (state === "error") { text = `Translation paused: ${st.error || "unknown error"}`; action = "download"; label = "Try again"; }
+  else if (!total) text = "Waiting for speech to translate…";
+  else if (done >= total) text = `${done} of ${total} line${total === 1 ? "" : "s"} translated into ${lang}.`;
+  else { text = `${done} of ${total} line${total === 1 ? "" : "s"} translated into ${lang}.`; action = "now"; label = "Translate missing"; }
+  $("translationState").textContent = text;
+  const btn = $("translationAction");
+  btn.hidden = !action;
+  if (action) { btn.dataset.action = action; btn.textContent = label; btn.disabled = false; }
+}
+
+// Language packs must be created in a page where the user just clicked. The viewer can do that
+// directly (the popup has the same button for people who never open the library). Once created,
+// the background worker reuses the downloaded pack without another click.
+async function prepareLanguagePackInViewer() {
+  const target = prefs.translateTo;
+  const btn = $("translationAction"), state = $("translationState");
+  let from = txStatus && txStatus.to === target && txStatus.from;
+  if (!from || from === "auto") from = await MT_TX.detectLanguage(entries.map((e) => e.text).join(" ").slice(0, 3000));
+  if (!from || !MT_TX.isLanguage(from)) { toast("Couldn't tell the speaker's language. Pick it in the extension popup."); return; }
+  btn.disabled = true;
+  let last = -1;
+  try {
+    await MT_TX.getTranslator(from, target, (loaded) => {
+      const pct = Math.round(Math.max(0, Math.min(1, loaded)) * 100);
+      if (pct !== last) { last = pct; state.textContent = `Downloading the ${MT_TX.languageName(target)} language pack… ${pct}%`; }
+    });
+    chrome.runtime.sendMessage({ type: "translationPrepared", from, to: target });
+    toast(`Language pack ready — translating into ${MT_TX.languageName(target)}`);
+  } catch (err) {
+    toast("Couldn't get the language pack: " + (err.message || err));
+    btn.disabled = false;
+    renderTranslation();
+  }
+}
+
+function bindTranslation() {
+  $("translationTarget").addEventListener("change", async (e) => {
+    const to = e.target.value;
+    if (!MT_TX.isLanguage(to)) return;
+    prefs = await MT.saveSettings({ translateTo: to });
+    renderMeeting();
+    chrome.runtime.sendMessage({ type: "translationNow" });
+    toast(`Translations will be shown in ${MT_TX.languageName(to)}`);
+  });
+  $("translationEnabled").addEventListener("change", async (e) => {
+    prefs = await MT.saveSettings({ translateEnabled: e.target.checked });
+    if (e.target.checked) chrome.runtime.sendMessage({ type: "translationNow" });
+    renderTranslation();
+  });
+  $("translationAction").addEventListener("click", async () => {
+    const action = $("translationAction").dataset.action;
+    if (action === "enable") {
+      prefs = await MT.saveSettings({ translateEnabled: true });
+      chrome.runtime.sendMessage({ type: "translationNow" });
+      renderTranslation();
+    } else if (action === "download") await prepareLanguagePackInViewer();
+    else if (action === "now") chrome.runtime.sendMessage({ type: "translationNow" });
+    else if (action === "retry") chrome.runtime.sendMessage({ type: "retryTranslation" });
+  });
 }
 
 // --- actions ------------------------------------------------------------------------------
@@ -488,11 +588,20 @@ chrome.storage.onChanged.addListener(async (changes) => {
   }
   if (current && changes["f:" + current.id]) renderFile();
   if (current && changes["t:" + current.id]) {
+    libIndex = null;
     entries = changes["t:" + current.id].newValue || [];
     const main = document.querySelector("main");
     const atBottom = main.scrollHeight - main.scrollTop - main.clientHeight < 80;
     renderMeeting();
     if (atBottom && filter === "all" && !query) main.scrollTop = main.scrollHeight;
+  }
+  if (changes.settings) {
+    prefs = await MT.getSettings();
+    if (current) renderMeeting();
+  }
+  if (changes.translationStatus) {
+    txStatus = changes.translationStatus.newValue || null;
+    if (current) renderTranslation();
   }
 });
 
@@ -600,7 +709,12 @@ async function route() {
 window.addEventListener("hashchange", route);
 
 (async () => {
+  prefs = await MT.getSettings();
+  txStatus = (await chrome.storage.local.get("translationStatus")).translationStatus || null;
+  fillLanguageSelect();
+  bindTranslation();
   bindActions();
   await loadLibrary();
   route();
+  if (prefs.translateEnabled !== false) chrome.runtime.sendMessage({ type: "translationNow" }).catch(() => {});
 })();

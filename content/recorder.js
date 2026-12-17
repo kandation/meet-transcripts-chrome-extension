@@ -124,7 +124,7 @@
   }
 
   function addEntry(speaker, text) {
-    const entry = { speaker, text, ts: Date.now() };
+    const entry = { id: MT.newEntryId(), speaker, text, ts: Date.now() };
     session.entries.push(entry);
     return entry;
   }

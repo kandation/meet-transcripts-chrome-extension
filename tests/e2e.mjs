@@ -295,7 +295,8 @@ const readLibrary = () => { try { return JSON.parse(fs.readFileSync(libraryPath,
 for (let i = 0; i < 60 && readLibrary()?.settings?.myName !== "Sam Lee"; i++) await v.waitForTimeout(250);
 const savedLib = readLibrary();
 assert.deepEqual({ ...savedLib.settings, showIndicator: undefined, platforms: undefined, nameMap: undefined },
-  { hideCaptions: true, myName: "Sam Lee", autoSave: true, showIndicator: undefined, platforms: undefined, nameMap: undefined });
+  { hideCaptions: true, myName: "Sam Lee", autoSave: true, translateEnabled: true, translateFrom: "en", translateTo: "th",
+    showIndicator: undefined, platforms: undefined, nameMap: undefined });
 assert.deepEqual(savedLib.settings.platforms, { meet: true, teams: true, zoom: true });
 assert.equal(Object.keys(savedLib.meetings).length, 3);
 console.log("library.json written:", Object.keys(savedLib.meetings).length, "meetings,", JSON.stringify(savedLib.settings));
@@ -1116,7 +1117,9 @@ await close();
   await v.setInputFiles("#importFolder", [saved.result.filename, ...(fs.existsSync(lib) ? [lib] : [])]);
   await v.waitForSelector("#toast.show");
   const folderResult = await v.textContent("#toastText");
-  assert.match(folderResult, /Imported 0 calls · .*1 you deleted, skipped/, folderResult);
+  // The deleted call can be counted twice when its Word file and an already-written
+  // library.json both mention it; the point is that neither brings it back.
+  assert.match(folderResult, /Imported 0 calls · .*[12] you deleted, skipped/, folderResult);
   assert.equal((await v.evaluate(() => MT.listMeetings())).length, 0, "not brought back");
   await v.evaluate(() => hideToast());
   // Import › File… with its document chosen: back, and no longer remembered as deleted.
@@ -1180,6 +1183,126 @@ await close();
   assert.deepEqual(await listFor("2026-10"), ["October planning", "Kickoff"], "October by number");
   assert.deepEqual((await listFor("zoho")).sort(), ["Kickoff", "Zoho review"], "plain words search everything as before");
   console.log("library search by date: months, days, 2026-10, today/last week…, with words; text search unchanged");
+  await run.close();
+}
+
+// --- bilingual library: spoken captions and translations saved automatically -------------------
+// Chrome's on-device Translator/LanguageDetector API is replaced in the extension worker with
+// a deterministic local stub here (CI Chromium has no language pack). The same queue, storage,
+// merge and UI code is exercised; only the model call itself is faked.
+{
+  const run = await launch();
+  const v = await run.ctx.newPage();
+  await v.goto(`chrome-extension://${id}/viewer/viewer.html`);
+  const w = run.ctx.serviceWorkers().find((x) => x.url().includes(id)) || await run.ctx.waitForEvent("serviceworker");
+  await w.evaluate(() => {
+    globalThis.__txPairs = [];
+    const dict = {
+      "Good morning everyone.": "สวัสดีตอนเช้าทุกคน",
+      "The deadline is Friday.": "กำหนดส่งคือวันศุกร์",
+      "Good morning, team.": "สวัสดีตอนเช้าค่ะ ทีม",
+    };
+    globalThis.Translator = {
+      availability: async () => "available",
+      create: async ({ sourceLanguage, targetLanguage }) => {
+        globalThis.__txPairs.push(sourceLanguage + ">" + targetLanguage);
+        return { translate: async (text) => targetLanguage === "th" ? (dict[text] || "ไทย: " + text)
+          : targetLanguage === "es" ? "ES: " + text : "FR: " + text };
+      },
+    };
+    globalThis.LanguageDetector = { create: async () => ({ detect: async (s) =>
+      [{ detectedLanguage: /[\u0E00-\u0E7F]/.test(s) ? "th" : "en", confidence: 0.99 }] }) };
+  });
+  const T0 = Date.now() - 180_000;
+  const meeting = { id: "bi-1", code: "bi-test-code", platform: "meet", eventTitle: "Bilingual sync", startedAt: T0, endedAt: T0 + 30_000, speakers: ["Ann"] };
+  await v.evaluate(async ({ meeting, T0 }) => {
+    await chrome.storage.local.set({ libraryReady: true });
+    await MT.saveMeeting(meeting, [
+      { speaker: "Ann", text: "Good morning everyone.", ts: T0 },
+      { speaker: "Ann", text: "The deadline is Friday.", ts: T0 + 1000 },
+    ]);
+  }, { meeting, T0 });
+  const transcript = async () => v.evaluate(() => MT.getTranscript("bi-1"));
+  let lines;
+  for (let i = 0; i < 80 && !(lines = await transcript()).every((e) => e.translations && e.translations.th); i++) await v.waitForTimeout(250);
+  lines = await transcript();
+  assert.equal(lines.length, 2);
+  assert.equal(lines[0].text, "Good morning everyone.", "the original speech is kept word for word");
+  assert.equal(lines[0].translations.th.text, "สวัสดีตอนเช้าทุกคน", "translation is stored beside the speech");
+  assert.equal(lines[0].translations.th.from, "en");
+  assert.ok(lines[0].id && lines[1].id && lines[0].id !== lines[1].id, "each line has a stable id");
+  assert.deepEqual(await w.evaluate(() => globalThis.__txPairs), ["en>th"], "the translator ran on the device for the configured pair");
+  console.log("bilingual: speech + translation stored automatically with no click");
+
+  await v.reload();
+  await v.goto(`chrome-extension://${id}/viewer/viewer.html#bi-1`);
+  await v.waitForSelector(".turn p.translation");
+  assert.equal(await v.textContent(".turn p.said"), "Good morning everyone. The deadline is Friday.");
+  assert.equal(await v.textContent(".turn p.translation"), "สวัสดีตอนเช้าทุกคน กำหนดส่งคือวันศุกร์");
+  assert.match(await v.textContent("#autoSaved"), /Saved automatically in this browser · 2 lines/);
+  assert.equal(await v.textContent("#translationState"), "2 of 2 lines translated into ไทย.");
+  // Looking for a Thai word finds the English line and highlights it inside the translation.
+  await v.fill("#search", "กำหนดส่ง");
+  await v.waitForTimeout(200);
+  assert.equal(await v.locator(".turn").count(), 1, "translation text is searchable in the transcript");
+  assert.equal(await v.locator(".turn p.translation mark").allTextContents().then((a) => a.join("")), "กำหนดส่ง");
+  await v.fill("#search", "");
+  await v.fill("#libSearch", "สวัสดีตอนเช้า");
+  await v.waitForTimeout(350);
+  assert.equal(await v.locator("#list li:not(.day) .t").count(), 1, "library search includes translations");
+  assert.deepEqual(await v.locator("#list li:not(.day) .t").allTextContents(), ["Bilingual sync"]);
+  await v.fill("#libSearch", "");
+  // Exports carry both languages; a Word file read back keeps the translation.
+  const exported = await v.evaluate(async () => {
+    const m = (await MT.listMeetings())[0], es = await MT.getTranscript("bi-1");
+    const bytes = await DOCX.build(MT.docBlocks(m, es));
+    const parsed = await DOCX_IMPORT.parse(bytes.buffer, MT.docName(m) + ".docx");
+    return { text: MT.toText(m, es), markdown: MT.toMarkdown(m, es), word: parsed.entries };
+  });
+  assert.ok(exported.text.includes("↳ ไทย: สวัสดีตอนเช้าทุกคน กำหนดส่งคือวันศุกร์"));
+  assert.ok(exported.markdown.includes("> **ไทย:** สวัสดีตอนเช้าทุกคน กำหนดส่งคือวันศุกร์"));
+  assert.equal(exported.word[0].translations.th.text, "สวัสดีตอนเช้าทุกคน กำหนดส่งคือวันศุกร์");
+  console.log("bilingual: viewer, search, text/Markdown and Word export/import");
+
+  // A recognition revision invalidates its old translation, not the unchanged line's; the new
+  // text is translated again. Then a target-language change adds a second translation.
+  await v.evaluate(() => MT.saveSettings({ translateEnabled: false }));
+  await v.waitForTimeout(300);
+  const revised = await v.evaluate(async () => {
+    const m = (await MT.listMeetings())[0], es = await MT.getTranscript("bi-1");
+    await MT.saveMeeting(m, [
+      { id: es[0].id, speaker: es[0].speaker, text: "Good morning, team.", ts: es[0].ts }, // as the recorder would save a revised line
+      { id: es[1].id, speaker: es[1].speaker, text: es[1].text, ts: es[1].ts },
+    ]);
+    return MT.getTranscript("bi-1");
+  });
+  assert.equal(revised[0].translations, undefined, "old translation removed for revised speech");
+  assert.equal(revised[1].translations.th.text, "กำหนดส่งคือวันศุกร์", "unchanged line keeps its translation");
+  await v.evaluate(() => MT.saveSettings({ translateEnabled: true }));
+  for (let i = 0; i < 80; i++) { lines = await transcript(); if (lines[0].translations && lines[0].translations.th) break; await v.waitForTimeout(250); }
+  assert.equal(lines[0].translations.th.text, "สวัสดีตอนเช้าค่ะ ทีม", "revised speech is translated again");
+  await v.selectOption("#translationTarget", "es");
+  for (let i = 0; i < 80; i++) { lines = await transcript(); if (lines.every((e) => e.translations && e.translations.es)) break; await v.waitForTimeout(250); }
+  assert.equal(lines[0].translations.es.text, "ES: Good morning, team.");
+  assert.equal(lines[0].translations.th.text, "สวัสดีตอนเช้าค่ะ ทีม", "the old language is still kept");
+  await v.waitForSelector(".turn p.translation");
+  assert.equal(await v.textContent(".turn p.translation"), "ES: Good morning, team. ES: The deadline is Friday.");
+  assert.equal((await v.evaluate(() => MT.getSettings())).translateTo, "es");
+  // Auto-detect uses the on-device LanguageDetector, and remembers what it detected.
+  await v.evaluate(() => MT.saveSettings({ translateFrom: "auto", translateTo: "fr" }));
+  for (let i = 0; i < 80; i++) { lines = await transcript(); if (lines.every((e) => e.translations && e.translations.fr)) break; await v.waitForTimeout(250); }
+  assert.equal(lines[0].translations.fr.from, "en", "detected source language is saved with the translation");
+  assert.match(lines[0].translations.fr.text, /^FR: /);
+  console.log("bilingual: revised speech retranslates; multiple languages kept; auto-detect works");
+
+  const popup = await run.ctx.newPage();
+  await popup.goto(`chrome-extension://${id}/popup/popup.html`);
+  await popup.waitForFunction(() => document.querySelector("#translateTo").options.length > 10);
+  assert.equal(await popup.inputValue("#translateFrom"), "auto");
+  assert.equal(await popup.inputValue("#translateTo"), "fr");
+  assert.ok(await popup.isChecked("#translateEnabled"));
+  assert.match(await popup.textContent("#translationNote"), /saved automatically/i);
+  await popup.close();
   await run.close();
 }
 

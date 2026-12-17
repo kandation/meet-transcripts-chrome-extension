@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Meeting Transcripts",
-  "version": "2.7.2",
-  "description": "Records the live captions of Google Meet, Microsoft Teams and Zoom calls in Chrome and saves each call as a Word document.",
+  "version": "2.8.0",
+  "description": "Records live captions of Google Meet, Microsoft Teams and Zoom calls, saving speech and on-device translations in the browser.",
   "permissions": [
     "storage",
     "unlimitedStorage",
