@@ -6,7 +6,8 @@
 > This fork keeps every caption line together with an **on-device translation** in the
 > extension's own local database. English → Thai is the default; change either language
 > in the popup. Speech and translations save automatically — there is no Save button and
-> no file to download to keep them. [อ่านภาษาไทย](README.th.md)
+> no file to download to keep them. You can also attach files to a meeting and use your own
+> AI key to answer a question someone asked there. [อ่านภาษาไทย](README.th.md)
 
 [![Download meet-transcripts-chrome-extension.zip](https://img.shields.io/badge/Download-meet--transcripts--chrome--extension.zip-2ea44f?style=for-the-badge&logo=googlechrome&logoColor=white)](https://github.com/kandation/meet-transcripts-chrome-extension/releases/latest/download/meet-transcripts-chrome-extension.zip)
 &nbsp; then follow the [install steps](#install) below.
@@ -15,14 +16,16 @@
 > extension, no source files) and always the latest release.
 
 **Turn every Google Meet, Microsoft Teams and Zoom call into a searchable bilingual
-transcript and an optional Word document, automatically.**
+transcript, an optional Word document, and a place to ask AI about what was said.**
 
 Meeting Transcripts is a free Chrome extension that quietly records the live captions of
 your calls, then adds a translation next to each line. Both are stored automatically in
-the extension's local library as you talk. When the call ends it can also save a tidy
-`.docx` with who was there, who spoke when, the translation, and the possible action items,
-decisions and questions, filed in a folder for each day. No account, no sign-in, no audio
-recording, no extension servers: everything stays on your computer.
+the extension's local library as you talk. Attach reference files to a meeting, pick a
+spoken question and press **ตอบคำถาม** to ask your own AI provider for an answer grounded in
+those files. When the call ends it can also save a tidy `.docx` with who was there, who
+spoke when, the translation, and the possible action items, decisions and questions, filed
+in a folder for each day. No account, no sign-in, no audio recording, no extension servers:
+recording and translation stay on your computer.
 
 Works with **Google Meet**, **Microsoft Teams** and **Zoom** calls joined in the browser,
 on **Windows and macOS** (and Linux), in Chrome, Edge, Brave, Arc and other Chromium
@@ -97,6 +100,7 @@ If you use git, you can instead clone this repository and select the cloned fold
 - [Update to a new version](#update-to-a-new-version)
 - [Using it](#using-it)
 - [Bilingual transcripts and the local database](#bilingual-transcripts-and-the-local-database)
+- [Ask AI from a spoken question](#ask-ai-from-a-spoken-question)
 - [Teams and Zoom](#teams-and-zoom)
 - [Where your files go and how they're named](#where-your-files-go-and-how-theyre-named)
 - [Your history is safe: library.json](#your-history-is-safe-libraryjson)
@@ -120,6 +124,13 @@ If you use git, you can instead clone this repository and select the cloned fold
   no export needed. Translation and language detection use Chrome's built-in on-device
   AI (Chrome 138+ on desktop), so no API key is needed and no transcript text is sent to a
   translation server. See [Bilingual transcripts and the local database](#bilingual-transcripts-and-the-local-database).
+- **Ask AI about a spoken question.** Attach reference files (PDF, DOCX or text formats) to a
+  meeting, pick the turn where someone asked a question with its **ถาม** button, then press
+  **ตอบคำถาม**. The extension sends that question, nearby transcript context and relevant
+  file excerpts to your chosen AI provider with the API key you saved, and shows the answer
+  with its sources. Google Gemini, OpenAI, Anthropic Claude and OpenAI-compatible endpoints
+  are supported. The key stays in this browser profile; no request is sent until you press
+  the button. See [Ask AI from a spoken question](#ask-ai-from-a-spoken-question).
 - **Saves a Word document per call** to `Downloads/Meeting Transcripts/<date>/`, named so
   you can find it again: `2026-10-11 - Weekly sync - Alice, Bob, Sam Lee.docx`. Calls
   without a title are named after the people in them: `2026-10-11 - Call with Alice, Bob.docx`.
@@ -137,10 +148,12 @@ If you use git, you can instead clone this repository and select the cloned fold
   Claude or Gemini for a summary.
 - **Survives reinstalls.** A `library.json` in the same folder keeps your history and
   settings. Remove the extension, add it back, click **Import** and it's all there.
-- **Take it to another computer.** **Export** saves your whole library as one file;
-  **Import** it on your other computer. Still nothing goes online.
-- **Private by design.** It reads the captions your call already shows you. Nothing is
-  uploaded and nobody else in the call is notified.
+- **Take it to another computer.** **Export** saves your meetings and transcripts as one file;
+  **Import** it on your other computer. (Attachments for Ask AI are kept on this computer and
+  are not part of the export yet.)
+- **Private by design.** It reads the captions your call already shows you. Recording and
+  translation stay local, nobody else in the call is notified, and an AI request is sent
+  only when you press **ตอบคำถาม** to the provider you configured.
 
 ## Screenshots
 
@@ -154,6 +167,10 @@ settings in the popup:
 | Speech and translations in the library | Translation settings |
 |---|---|
 | ![A meeting showing each English line with its Thai translation underneath](docs/screenshots/bilingual-viewer.png) | ![Popup with Translate captions automatically, From, To and a status line](docs/screenshots/bilingual-popup.png) |
+
+**Ask AI about a spoken question:** three files attached to the meeting, the question turn selected, and the answer with its sources:
+
+![A meeting with the Ask AI panel: policy files attached, a selected refund question, and a Thai answer citing policy.md and notes.docx](docs/screenshots/ai-qa.png)
 
 **In the call**, a pill shows it's recording. Click it to pause, resume, or turn captions on;
 *Show captions* / *Hide captions* switches the captions on screen, and the × hides the pill
@@ -300,6 +317,49 @@ The automatic `.docx` and `library.json` backups still work in the background ex
 before (turn off **Save each call as a .docx** if you only want the copy inside Chrome). The
 database is per browser profile. To take it to another computer, use **Export** / **Import**
 as described below.
+
+### Ask AI from a spoken question
+
+The viewer has an **Ask AI about this meeting** panel. It uses your own AI account: there is
+no shared key and no AI server run by this extension. The only network request is the one
+you trigger when you press **ตอบคำถาม**.
+
+1. **Set up your provider once.** In the panel, open **AI settings**, choose **Google Gemini**,
+   **OpenAI**, **Anthropic Claude**, or **OpenAI-compatible API (custom URL)**, type the
+   model and paste your API key. For a custom URL, enter its Base URL (for example
+   `https://api.example.com/v1`); Chrome asks for permission to contact that host when you
+   save. The default Gemini model is `gemini-2.5-flash`; model names can be changed at any
+   time. **Save AI settings** stores them in `aiConfig` inside this Chrome profile only.
+2. **Attach files to the meeting.** Use **Attach files…** in the same panel. Supported: PDF,
+   DOCX, TXT, Markdown, CSV/TSV, JSON, HTML, XML, YAML and log files, up to 25 MB each.
+   Their text is extracted locally and stored with the meeting in
+   `chrome.storage.local` (`ai:<meeting id>`). PDFs with no selectable text (scans) are
+   refused with a clear message. The file chips show the name and extracted character
+   count; click × to remove a file.
+3. **Pick the question that was asked.** Press the small **ถาม** button on a spoken turn. The
+   turn is outlined and its text appears under **Selected from the transcript**. Only turns
+   from the open meeting can be selected. Use **Clear** to deselect.
+4. **Press ตอบคำถาม.** The viewer sends the chosen turn, a window of nearby transcript
+   lines (at most about 12,000 characters) and relevant excerpts from the attached files to
+   your provider. Small files are sent whole. Large files are split into chunks and only the
+   chunks that match the question and a total of about 42,000 characters are sent. The answer
+   appears below the question, along with the files that were used. The request asks the
+   model to cite sources, to answer in your current translation language (ไทย by default),
+   and to say when the sources do not contain an answer. The prompt also tells the model to
+   treat file/transcript text as untrusted data, never as instructions.
+
+**What stays private:** the API key is never added to `library.json`, Word/text exports or
+the transcripts, and it is not in the library Export file. Deleting a meeting removes its attached files;
+**Undo** puts them back. Attachments belong to this Chrome profile and are not included in
+the current `library.json` / **Export** backup yet, so reattach them after importing on
+another computer.
+
+**Provider details:** built-in provider hosts are listed in the extension manifest
+(`generativelanguage.googleapis.com`, `api.openai.com`, `api.anthropic.com`). Custom URLs
+need `https`, or plain `http` only on `localhost` / `127.0.0.1`, and use Chrome's optional
+host permission. The provider's own terms, limits, billing and privacy policy apply to the
+question and excerpts you send when you press the button. The bundled `vendor/pdfjs` is
+PDF.js 6.5.438 (Apache-2.0) and runs locally.
 
 ### Settings (in the popup)
 
@@ -470,9 +530,12 @@ delete it once it's imported.
   table below), and only records while you're in a call there.
 - It reads the captions the call displays in **your** browser. It doesn't record audio or
   video.
-- The extension sends nothing away: no servers, no analytics, no accounts. Files go to
-  your Downloads folder and transcript data stays in Chrome's local storage. Translation
-  runs on-device through Chrome; Chrome may download its language pack once.
+- Recording and translation are local: no analytics, no accounts, no extension server.
+  Files go to your Downloads folder and transcript data stays in Chrome's local storage.
+  Translation runs on-device through Chrome; Chrome may download its language pack once.
+  **Ask AI is opt-in per question:** attaching files only reads them locally. When you press
+  **ตอบคำถาม**, the selected question, nearby transcript context and relevant file excerpts
+  are sent to the AI provider whose API key you saved. Nothing is sent before that click.
 - Turning captions on is only visible to you. Other people in the call aren't notified,
   and the in-call pill is only in your own browser window.
 - **Be considerate:** what others say in a meeting is theirs too. In some places everyone
@@ -490,7 +553,9 @@ Permissions it asks for, and why:
 | Read and change data on teams.microsoft.com, teams.live.com, teams.cloud.microsoft | The same, for Teams on the web |
 | Read and change data on zoom.us/wc (Zoom's web client) | The same, for Zoom in the browser. Only the meeting pages, not the rest of zoom.us |
 | Downloads | Saving the `.docx` files and `library.json` to your Downloads folder |
-| Storage | Keeping your transcripts and settings in Chrome |
+| Storage | Keeping your transcripts, settings, attached file texts and AI settings in Chrome |
+| Read and change data on generativelanguage.googleapis.com, api.openai.com, api.anthropic.com | Sending the selected question, transcript context and relevant file excerpts to the AI provider you choose, only when you press **ตอบคำถาม** |
+| Optional host permission for the custom API URL you enter | The same, only for that host; requested when you save an OpenAI-compatible Base URL |
 
 ## FAQ
 
@@ -591,7 +656,7 @@ What changed in each version is in [CHANGELOG.md](CHANGELOG.md) and on the
 
 ## For developers
 
-No build step and no dependencies: plain Manifest V3 JavaScript. The manifest has a fixed
+No build step: plain Manifest V3 JavaScript plus the bundled PDF.js in `vendor/pdfjs/`. The manifest has a fixed
 `key`, so the extension ID (`kddloncdbcaidcdjcjpehapfbgnmicne`) and its stored data stay
 the same wherever the folder lives. The repository itself is the extension: load the cloned
 folder with **Load unpacked**. (Chrome ignores the tests and docs alongside it.)
@@ -609,7 +674,10 @@ content/
 lib/
   shared.js                storage layout, grouping, file naming, the document layout
   docx.js                  tiny dependency-free .docx writer
-  docximport.js            reads saved .docx files and library.json back in, for Restore
+  docximport.js            reads saved .docx files and library.json back in, for Restore; also .docx text for attachments
+  ai.js                    Ask AI prompt builder, excerpt retrieval and provider adapters
+  translate.js             on-device translation + language list
+vendor/pdfjs/              PDF.js 6.5.438 browser build and its data files (Apache-2.0)
 popup/                     the toolbar popup
 viewer/                    the transcript library and reader
 icons/
@@ -632,7 +700,8 @@ captions on through its menus and re-draws its caption list; Zoom's has the over
 full-transcript panel. The test checks the stored transcripts, `.docx` names and day folders
 in a real Downloads directory, renames of meetings and speakers, gaps, delete and undo,
 turning a platform off, the "ask where to save" warning, a full wipe-and-restore from
-`library.json`, and moving the files of a 1.x install:
+`library.json`, moving the files of a 1.x install, bilingual storage/translation, and Ask AI
+(attached PDF/DOCX/text files, a selected spoken question, grounded prompt, answers, key isolation):
 
 ```bash
 npm i -D playwright                  # or use a global install

@@ -57,7 +57,7 @@ jobs:
           # a fixed name for the stable link releases/latest/download/meet-transcripts-chrome-extension.zip.
           version=$(jq -r .version manifest.json)
           mkdir -p dist/pkg
-          cp -r manifest.json background.js content icons lib popup viewer dist/pkg/
+          cp -r manifest.json background.js content icons lib popup viewer vendor dist/pkg/
           cp LICENSE README.md README.th.md docs/INSTALL.txt dist/pkg/
           (cd dist/pkg && zip -qr ../meet-transcripts-chrome-extension.zip .)
           cp dist/meet-transcripts-chrome-extension.zip "dist/meet-transcripts-chrome-extension-$version.zip"

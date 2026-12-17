@@ -1306,4 +1306,168 @@ await close();
   await run.close();
 }
 
+// --- Ask AI: attach files to a meeting, pick a spoken line, get a grounded answer ----------------
+// The network call to Gemini is intercepted at the browser context; no real API key is used.
+{
+  const run = await launch();
+  const v = await run.ctx.newPage();
+  const pageErrors = [];
+  v.on("pageerror", (e) => pageErrors.push(e.message));
+  await v.goto(`chrome-extension://${id}/viewer/viewer.html`);
+  await v.waitForFunction(() => typeof MT_AI === "object" && document.querySelectorAll("#aiProvider option").length === 4);
+  assert.equal(await v.evaluate(() => document.getElementById("aiSettings").hidden), false, "AI settings open while no key is saved");
+  assert.equal(await v.inputValue("#aiProvider"), "gemini");
+  assert.equal(await v.inputValue("#aiModel"), "gemini-2.5-flash");
+  const AT = Date.now() - 600_000;
+  await v.evaluate(async (T) => {
+    await chrome.storage.local.set({ libraryReady: true });
+    await MT.saveMeeting({ id: "ai-1", code: "ai-test-code", platform: "meet", eventTitle: "Customer policy sync",
+      startedAt: T, endedAt: T + 90_000, participants: ["Ann", "Ben"], speakers: ["Ann", "Ben"] }, [
+      { speaker: "Ann", text: "Welcome to the policy review.", ts: T },
+      { speaker: "Ben", text: "How long do enterprise customers have to request a refund?", ts: T + 20_000 },
+      { speaker: "Ann", text: "Let us check the policy document after the meeting.", ts: T + 40_000 },
+    ]);
+  }, AT);
+  await v.goto(`chrome-extension://${id}/viewer/viewer.html#ai-1`);
+  await v.waitForSelector(".ask-turn");
+  assert.equal(await v.locator(".ask-turn").count(), 3, "each spoken turn can be chosen for AI Q&A");
+  assert.match(await v.textContent("#aiSummary"), /No files attached.*API key not set/);
+
+  // A text file, a real PDF and a .docx are attached to this meeting only. Their text is stored
+  // in the extension database; no API call is made while attaching.
+  await v.setInputFiles("#aiFileInput", { name: "policy.md", mimeType: "text/markdown",
+    buffer: Buffer.from("# Refund policy\n\nEnterprise customers may request a refund within 30 days of purchase.\n") });
+  await v.waitForSelector(".ai-chip");
+  const makePdf = (text) => {
+    const stream = `BT /F1 12 Tf 72 720 Td (${text}) Tj ET`;
+    const objs = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+      "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>", `<< /Length ${Buffer.byteLength(stream)} >>\nstream\n${stream}\nendstream`];
+    let out = "%PDF-1.4\n"; const offs = [];
+    objs.forEach((o, i) => { offs.push(Buffer.byteLength(out)); out += `${i + 1} 0 obj\n${o}\nendobj\n`; });
+    const x = Buffer.byteLength(out); out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`;
+    for (const off of offs) out += String(off).padStart(10, "0") + " 00000 n \n";
+    out += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${x}\n%%EOF\n`; return Buffer.from(out, "binary");
+  };
+  await v.setInputFiles("#aiFileInput", { name: "policy.pdf", mimeType: "application/pdf",
+    buffer: makePdf("Refund policy: 45 days for enterprise customers.") });
+  await v.waitForFunction(() => document.querySelectorAll(".ai-chip").length === 2, null, { timeout: 20000 });
+  const docx64 = await v.evaluate(async () => {
+    const bytes = await DOCX.build([{ runs: [{ text: "DOCX note: The support hours end at 18:00." }] }]);
+    let bin = ""; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return btoa(bin);
+  });
+  await v.setInputFiles("#aiFileInput", { name: "notes.docx", mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    buffer: Buffer.from(docx64, "base64") });
+  await v.waitForFunction(() => document.querySelectorAll(".ai-chip").length === 3);
+  const attached = await v.evaluate(() => chrome.storage.local.get("ai:ai-1").then((x) => x["ai:ai-1"].files));
+  assert.deepEqual(attached.map((f) => f.name), ["policy.md", "policy.pdf", "notes.docx"]);
+  assert.match(attached[1].text, /Refund policy: 45 days for enterprise customers\./, "PDF text is extracted locally");
+  assert.match(attached[2].text, /DOCX note: The support hours end at 18:00\./, "DOCX text is extracted locally");
+  assert.equal(await v.locator(".ai-chip").count(), 3);
+  assert.match(await v.textContent("#aiSummary"), /3 files attached.*API key not set/);
+
+  // Pick the question turn. Without a key the Answer button points to settings instead of calling.
+  await v.locator(".ask-turn").nth(1).click();
+  await v.waitForSelector("#aiQuestion:not([hidden])");
+  assert.equal(await v.textContent("#aiQuestionText"), "How long do enterprise customers have to request a refund?");
+  assert.equal(await v.locator(".turn.selected-for-ai").count(), 1);
+  assert.match(await v.textContent("#aiQuestionNote"), /Add an AI API key/);
+  await v.click("#aiAnswerBtn");
+  assert.equal(await v.evaluate(() => document.getElementById("aiSettings").hidden), false, "AI settings opened for the missing key");
+  await v.fill("#aiKey", "test-key-secret");
+  await v.click("#aiSave");
+  await v.waitForFunction(() => /Saved/.test(document.getElementById("aiSettingsNote").textContent));
+  assert.equal((await v.evaluate(() => chrome.storage.local.get("aiConfig"))).aiConfig.apiKey, "test-key-secret");
+  assert.match(await v.textContent("#aiSummary"), /3 files attached.*Google Gemini/);
+
+  let request = null;
+  await run.ctx.route("https://generativelanguage.googleapis.com/**", async (route) => {
+    request = { url: route.request().url(), headers: route.request().headers(), body: JSON.parse(route.request().postData() || "{}") };
+    await route.fulfill({ contentType: "application/json", body: JSON.stringify({ candidates: [{ content: { parts: [{ text:
+      "ลูกค้าองค์กรขอคืนสินค้าได้ภายใน 30 วัน ทำได้โดยส่งแบบฟอร์มขอคืน [File: policy.md]" }] } }] }) });
+  });
+  await v.click("#aiAnswerBtn");
+  await v.waitForFunction(() => document.getElementById("aiAnswerText").textContent.includes("ลูกค้าองค์กร"), null, { timeout: 15000 });
+  assert.equal(await v.locator("#aiAnswer").isVisible(), true);
+  assert.equal(await v.textContent("#aiAnswerText"), "ลูกค้าองค์กรขอคืนสินค้าได้ภายใน 30 วัน ทำได้โดยส่งแบบฟอร์มขอคืน [File: policy.md]");
+  assert.match(await v.textContent("#aiAnswerTitle"), /Google Gemini.*gemini-2\.5-flash/);
+  assert.match(await v.textContent("#aiAnswerSources"), /policy\.md/);
+  assert.match(await v.textContent("#aiAnswerSources"), /policy\.pdf/);
+  assert.match(await v.textContent("#aiAnswerSources"), /notes\.docx/);
+  assert.ok(request, "the configured provider was called");
+  assert.match(request.url, /models\/gemini-2\.5-flash:generateContent$/);
+  assert.equal(request.headers["x-goog-api-key"], "test-key-secret");
+  const sys = request.body.systemInstruction.parts[0].text;
+  const prompt = request.body.contents[0].parts[0].text;
+  assert.ok(sys.includes("Write the answer in ไทย (Thai)."));
+  assert.ok(prompt.includes("How long do enterprise customers have to request a refund?"));
+  assert.ok(prompt.includes("[0:20] Ben: How long do enterprise customers have to request a refund?"));
+  assert.ok(prompt.includes("Enterprise customers may request a refund within 30 days of purchase."));
+  assert.ok(prompt.includes("Refund policy: 45 days for enterprise customers."));
+  assert.ok(prompt.includes("DOCX note: The support hours end at 18:00."));
+  // The API key is never copied into the transcript/library database or settings backup.
+  const leaked = await v.evaluate(async () => {
+    const all = await chrome.storage.local.get(null); delete all.aiConfig; delete all.translationStatus;
+    return JSON.stringify(all).includes("test-key-secret");
+  });
+  assert.equal(leaked, false, "API key stays only in aiConfig");
+  console.log("Ask AI: attached MD/PDF/DOCX locally, selected a spoken question, grounded answer and sources");
+
+  // A large file is retrieved by relevance rather than sent whole; only the matching excerpt goes in.
+  const picked = await v.evaluate(() => {
+    const lines = Array.from({ length: 700 }, (_, i) => `Filler paragraph ${i}. Lorem ipsum dolor sit amet, consectetur adipiscing elit.`);
+    const text = lines.join("\n\n") + "\n\nThe secret peanut clause allows 77 days for a refund.";
+    const ex = MT_AI.pickFileExcerpts([{ name: "large.txt", text }], "What is the secret peanut clause?");
+    return { hit: ex.some((f) => f.parts.some((p) => p.text.includes("77 days"))), parts: ex[0].parts.length, total: ex[0].totalParts };
+  });
+  assert.equal(picked.hit, true, "the relevant chunk of a large file is found");
+  assert.ok(picked.total > picked.parts, "only selected chunks of a large file are sent");
+
+  // The other providers' request shapes are simple to verify without making real API calls.
+  const adapters = await v.evaluate(async () => {
+    const calls = [];
+    const fake = async (url, init) => { calls.push({ url, headers: init.headers, body: JSON.parse(init.body) });
+      const payload = url.includes("anthropic.com") ? { content: [{ type: "text", text: "OK" }] }
+        : { choices: [{ message: { content: "OK" } }] }; return new Response(JSON.stringify(payload), { status: 200 }); };
+    const a = await MT_AI.callProvider({ provider: "openai", apiKey: "sk-test", model: "gpt-test" }, "sys", "usr", { fetchImpl: fake });
+    const b = await MT_AI.callProvider({ provider: "openai-compatible", apiKey: "sk-test", model: "m", baseUrl: "https://api.example.com/v1" }, "sys", "usr", { fetchImpl: fake });
+    const c = await MT_AI.callProvider({ provider: "anthropic", apiKey: "sk-ant", model: "cl" }, "sys", "usr", { fetchImpl: fake });
+    return { a, b, c, calls, pattern: MT_AI.customOriginPattern("https://api.example.com/v1") };
+  });
+  assert.equal(adapters.a, "OK");
+  assert.equal(adapters.b, "OK");
+  assert.equal(adapters.c, "OK");
+  assert.equal(adapters.calls[0].url, "https://api.openai.com/v1/chat/completions");
+  assert.equal(adapters.calls[0].headers.Authorization, "Bearer sk-test");
+  assert.equal(adapters.calls[0].body.model, "gpt-test");
+  assert.equal(adapters.calls[1].url, "https://api.example.com/v1/chat/completions");
+  assert.equal(adapters.calls[2].url, "https://api.anthropic.com/v1/messages");
+  assert.equal(adapters.calls[2].headers["x-api-key"], "sk-ant");
+  assert.equal(adapters.pattern, "https://api.example.com/*");
+
+  // Removing a file clears the stale answer; the selected turn remains ready for another question.
+  await v.click(".ai-chip button[data-remove-file]");
+  await v.waitForFunction(() => document.querySelectorAll(".ai-chip").length === 2);
+  assert.equal(await v.locator("#aiAnswer").isVisible(), false, "old answer is cleared when the sources change");
+  assert.equal(await v.locator(".turn.selected-for-ai").count(), 1);
+  // The saved key is in this browser only; a reload keeps the provider settings but hides the form.
+  await v.reload();
+  await v.waitForSelector(".ask-turn");
+  assert.equal(await v.evaluate(() => document.getElementById("aiSettings").hidden), true);
+  await v.click("#aiSettingsToggle");
+  assert.equal(await v.inputValue("#aiKey"), "test-key-secret");
+  assert.equal(await v.inputValue("#aiModel"), "gemini-2.5-flash");
+  // Delete + Undo keeps the files attached to the meeting too.
+  await v.click("#delete");
+  await v.waitForSelector("#toast.show");
+  assert.equal((await v.evaluate(() => chrome.storage.local.get("ai:ai-1")))["ai:ai-1"], undefined);
+  await v.click("#toastAction");
+  await v.waitForFunction(() => location.hash.includes("ai-1"));
+  await v.waitForSelector(".ai-chip");
+  assert.equal(await v.locator(".ai-chip").count(), 2, "Undo restores the attached files");
+  assert.deepEqual(pageErrors, [], "no script errors in the viewer");
+  await run.close();
+}
+
 console.log("ALL CHECKS PASSED");

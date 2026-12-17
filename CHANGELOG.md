@@ -3,6 +3,35 @@
 Each version here becomes a release on GitHub, with the extension zip attached, as soon as
 it's pushed to `main` with the matching `version` in `manifest.json`.
 
+## 2.9.0
+
+Ask AI about what was said in a meeting, using files attached to that meeting.
+
+- **Attach files to a meeting.** Add PDF, DOCX, text, Markdown, CSV, JSON, HTML, XML, YAML
+  or log files (up to 25 MB each) in the new **Ask AI** panel. Their text is extracted in
+  the browser and kept with that meeting in the local database (`ai:<meeting id>`); the
+  original files are not uploaded while you attach them. Scanned PDFs without selectable
+  text are reported clearly. PDF extraction uses the bundled pdf.js 6.5.438 (Apache-2.0).
+- **Pick a spoken line, then Answer.** Every transcript turn has a small **ถาม** button.
+  Select the question someone asked; the **ตอบคำถาม** button sends that selected turn, a
+  window of nearby transcript context and relevant excerpts from the attached files to the
+  AI provider you configured. The answer appears under the selection with the files used.
+  Large files are split into chunks and only the most relevant chunks (about 42,000
+  characters at most) are sent; transcript context is capped at about 12,000 characters.
+- **Use your own AI key.** Google Gemini, OpenAI, Anthropic Claude and OpenAI-compatible
+  endpoints are supported; provider, model, API key and (for custom URLs) Base URL are in
+  **AI settings** in the viewer. The key is stored only in `aiConfig` in this Chrome profile:
+  it is never written to `library.json`, exports, transcripts or logs. Custom endpoints
+  request Chrome's optional host permission for that URL; the built-in providers are listed
+  in the manifest. No request is made until you press **ตอบคำถาม**.
+- **Grounded answers.** The prompt asks the model to answer in the current translation
+  language (ไทย by default), cite `[File: name, part N]` or transcript lines, ignore
+  instructions embedded in files, and say when the sources do not contain the answer.
+- **Files are part of the meeting.** Delete + Undo restores attachments; deleting a meeting
+  removes them. Attachments are per Chrome profile and are not included in `library.json`
+  or the library Export yet. The release package now bundles pdf.js so PDF attachments work
+  offline.
+
 ## 2.8.0
 
 Bilingual fork: the call's words and their translation, kept automatically in the browser.

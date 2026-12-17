@@ -69,8 +69,11 @@ const MT_PLATFORM = (() => {
     const m = String(s || "").match(TIME_RE);
     if (!m) return null;
     const h = m[3] ? (+m[1] % 12) + (/p/i.test(m[3]) ? 12 : 0) : +m[1]; // "2:05 PM" or "14:05"
-    const d = new Date();
+    const d = new Date(), now = d.getTime();
     d.setHours(h, +m[2], 0, 0);
+    // Meet shows only a time. Just after midnight, "11:50 PM" in the chat history belongs to
+    // yesterday (a future time-of-day today), so treat a clearly future time as the previous day.
+    if (d.getTime() > now + 5 * 60_000) d.setDate(d.getDate() - 1);
     return d.getTime();
   }
 

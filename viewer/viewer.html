@@ -70,6 +70,51 @@
           <label class="tx-on"><input id="translationEnabled" type="checkbox"> Auto-translate</label>
           <button id="translationAction" class="btn" hidden></button>
         </div>
+        <section id="aiPanel" class="ai-panel" aria-label="AI question answering">
+          <div class="ai-head">
+            <span class="ai-title">Ask AI about this meeting</span>
+            <span id="aiSummary" class="ai-summary"></span>
+            <button id="aiSettingsToggle" class="btn link" type="button" aria-expanded="false">AI settings</button>
+          </div>
+          <div class="ai-files-row">
+            <label class="btn ai-attach" for="aiFileInput">Attach files…</label>
+            <input id="aiFileInput" type="file" multiple hidden
+              accept=".txt,.md,.markdown,.csv,.tsv,.json,.html,.htm,.xml,.log,.yaml,.yml,.docx,.pdf">
+            <span id="aiFiles" class="ai-chips"></span>
+            <span id="aiFileStatus" class="ai-note" role="status" aria-live="polite"></span>
+          </div>
+          <p class="ai-note">Files stay in this browser. When you click <b>ตอบคำถาม</b>, the selected line, nearby transcript and relevant file excerpts are sent to the AI provider whose key you saved.</p>
+          <div id="aiSettings" class="ai-settings" hidden>
+            <label>Provider
+              <select id="aiProvider"></select>
+            </label>
+            <label>Model
+              <input id="aiModel" type="text" autocomplete="off" spellcheck="false">
+            </label>
+            <label>API key
+              <input id="aiKey" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your API key">
+            </label>
+            <label id="aiBaseWrap">Base URL
+              <input id="aiBaseUrl" type="url" autocomplete="off" spellcheck="false" placeholder="https://api.example.com/v1">
+            </label>
+            <div class="ai-settings-actions">
+              <button id="aiSave" class="btn" type="button">Save AI settings</button>
+              <span id="aiSettingsNote" class="ai-note" role="status"></span>
+            </div>
+            <p class="ai-note">The API key is stored only in this Chrome profile, not in exports or library backups. Get a key from your provider's dashboard.</p>
+          </div>
+          <div id="aiQuestion" class="ai-question" hidden>
+            <div class="ai-q-head"><span class="ai-q-label">Selected from the transcript</span><button id="aiClearQuestion" class="btn link" type="button">Clear</button></div>
+            <blockquote id="aiQuestionText"></blockquote>
+            <button id="aiAnswerBtn" class="btn primary" type="button">ตอบคำถาม</button>
+            <span id="aiQuestionNote" class="ai-note"></span>
+          </div>
+          <div id="aiAnswer" class="ai-answer" hidden>
+            <div class="ai-answer-head"><span id="aiAnswerTitle">Answer</span><button id="aiCopyAnswer" class="btn link" type="button">Copy answer</button></div>
+            <div id="aiAnswerText" class="ai-answer-text" role="status" aria-live="polite"></div>
+            <div id="aiAnswerSources" class="ai-sources"></div>
+          </div>
+        </section>
       </header>
 
       <div class="toolbar">
@@ -117,6 +162,7 @@
 
   <script src="../lib/shared.js"></script>
   <script src="../lib/translate.js"></script>
+  <script src="../lib/ai.js"></script>
   <script src="../lib/docx.js"></script>
   <script src="../lib/docximport.js"></script>
   <script src="viewer.js"></script>

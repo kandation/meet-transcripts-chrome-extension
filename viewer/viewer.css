@@ -324,3 +324,51 @@ mark { background: var(--hit); color: inherit; border-radius: 0.1875rem; padding
 .turn p.translation { margin-top: 0.2rem; padding-left: 0.625rem; border-left: 2px solid var(--accent-soft);
   color: var(--secondary); font-size: 0.9rem; line-height: 1.55; }
 @media (max-width: 520px) { .tx-pick, .tx-on { flex: 1 1 auto; } .tx-pick select { flex: 1; max-width: none; min-width: 0; } }
+
+/* Ask AI: attached files, provider settings, the selected question and its answer. */
+.ai-panel { margin: 0.625rem 0 0; padding: 0.625rem 0.75rem; border-radius: 0.75rem; background: var(--fill); font-size: 0.8125rem; }
+.ai-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.55rem; }
+.ai-title { font-size: 0.84rem; font-weight: 600; }
+.ai-summary { color: var(--secondary); font-size: 0.75rem; }
+.ai-head .btn.link { margin-left: auto; }
+.ai-files-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; margin-top: 0.45rem; }
+.ai-attach { height: 1.8rem; padding: 0 0.65rem; font-size: 0.75rem; background: var(--bg); cursor: pointer; }
+.ai-chips { display: flex; flex-wrap: wrap; gap: 0.35rem; min-width: 0; }
+.ai-chip { display: inline-flex; align-items: center; gap: 0.25rem; max-width: 23rem; min-width: 0; height: 1.6rem;
+  padding: 0 0.25rem 0 0.5rem; border-radius: 999px; background: var(--bg); color: var(--secondary); font-size: 0.72rem; }
+.ai-chip .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--label); }
+.ai-chip small { white-space: nowrap; font-size: 0.66rem; }
+.ai-chip button { flex: none; width: 1.25rem; height: 1.25rem; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--secondary); line-height: 1; }
+.ai-chip button:hover { background: var(--fill); color: var(--label); }
+.ai-note { margin: 0.35rem 0 0; color: var(--secondary); font-size: 0.72rem; line-height: 1.45; }
+.ai-note:empty { display: none; }
+.ai-settings { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.55rem 0.75rem; margin-top: 0.65rem; padding: 0.75rem; border-radius: 0.65rem; background: var(--bg); }
+.ai-settings label { display: flex; flex-direction: column; gap: 0.25rem; min-width: 0; color: var(--secondary); font-size: 0.72rem; }
+.ai-settings input, .ai-settings select { min-width: 0; height: 1.85rem; padding: 0 0.5rem; border: 0; border-radius: 0.4rem; background: var(--fill); color: var(--label); font: inherit; font-size: 0.78rem; outline: none; }
+.ai-settings input:focus, .ai-settings select:focus { box-shadow: 0 0 0 3px var(--accent-soft); }
+.ai-settings-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+.ai-settings-actions .ai-note { margin: 0; }
+.ai-settings > .ai-note { grid-column: 1 / -1; margin: 0; }
+.ai-settings label[hidden] { display: none; }
+#aiQuestion { margin-top: 0.6rem; padding: 0.6rem 0.75rem; border-radius: 0.65rem; background: var(--bg); }
+.ai-q-head { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; }
+.ai-q-label { color: var(--secondary); font-size: 0.7rem; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
+#aiQuestionText { margin: 0.25rem 0 0.5rem; padding-left: 0.55rem; border-left: 3px solid var(--accent); font-size: 0.86rem; line-height: 1.5; overflow-wrap: anywhere; white-space: pre-wrap; }
+#aiAnswerBtn { background: var(--accent); color: #fff; }
+#aiAnswerBtn:hover { background: var(--accent); filter: brightness(1.08); }
+#aiQuestionNote { display: inline; margin-left: 0.5rem; }
+#aiAnswer { margin-top: 0.6rem; padding: 0.65rem 0.75rem; border-radius: 0.65rem; background: var(--bg); }
+.ai-answer-head { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; font-size: 0.78rem; font-weight: 600; }
+.ai-answer-text { margin-top: 0.35rem; font-size: 0.86rem; line-height: 1.55; overflow-wrap: anywhere; white-space: pre-wrap; }
+.ai-answer-text.error { color: var(--danger); }
+.ai-sources { margin-top: 0.35rem; color: var(--secondary); font-size: 0.7rem; line-height: 1.45; }
+.ai-sources:empty { display: none; }
+
+/* Ask button beside a spoken turn; the chosen turn is outlined until cleared. */
+.turn .head { flex-wrap: wrap; }
+.turn .ask-turn { margin-left: auto; height: 1.35rem; padding: 0 0.48rem; border: 0; border-radius: 999px; background: transparent; color: var(--secondary); font-size: 0.68rem; opacity: 0.55; }
+.turn:hover .ask-turn, .turn .ask-turn:focus-visible, .turn .ask-turn[aria-pressed="true"] { opacity: 1; }
+.turn .ask-turn:hover { background: var(--fill); color: var(--label); }
+.turn .ask-turn[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
+.turn.selected-for-ai { margin-left: -0.5rem; margin-right: -0.5rem; padding-left: 0.5rem; padding-right: 0.5rem; border-radius: 0.65rem; background: var(--accent-soft); }
+@media (max-width: 520px) { .ai-settings { grid-template-columns: 1fr; } .ai-head .btn.link { margin-left: 0; } }

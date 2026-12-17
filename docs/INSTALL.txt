@@ -23,6 +23,11 @@ MEETING TRANSCRIPTS - HOW TO INSTALL
    click Download language pack. Speech and translations save automatically
    in the extension; no Save click is needed.
 
+7. Optional Ask AI: open a meeting, use AI settings to choose a provider and
+   paste your API key, and attach files to that meeting. Click the small ถาม
+   button on a spoken question, then ตอบคำถาม. The answer appears in the
+   panel. The key is kept only in this Chrome profile and is never exported.
+
 UPDATING: copy the new version's files over this folder (replace all), then
 click the reload arrow on the extension in chrome://extensions.
 Don't click Remove: that deletes your transcript history from Chrome.

@@ -11,6 +11,14 @@ let libQuery = "";
 let libIndex = null;  // id -> lowercased transcript text, built on first library search
 let prefs = null;     // settings (translation language and switches)
 let txStatus = null;  // background worker's last translation status, for progress/errors
+let aiConfig = null;  // provider/key/model for Ask AI; kept out of exports
+let aiFiles = [];     // files attached to the current meeting ({id,name,text,...})
+let selectedQuestionId = null; // first transcript line of the turn selected for Ask AI
+let aiAnswer = null;  // { answer, provider, model, usedFiles, ... }
+let aiError = "";
+let aiLoading = false;
+let aiAbort = null;   // AbortController for the current request
+let aiRequestSeq = 0; // ignore a late answer after the selection/files changed
 
 const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 
@@ -114,8 +122,11 @@ async function openMeeting(id) {
   $("placeholder").hidden = !!current;
   $("meeting").hidden = !current;
   renderList();
-  if (!current) return;
+  if (!current) { selectedQuestionId = null; aiFiles = []; clearAIAnswer(); return; }
   entries = await MT.getTranscript(id);
+  selectedQuestionId = null;
+  aiFiles = await readAIFiles(id);
+  clearAIAnswer();
   document.title = MT.title(current) + " · " + MT.APP;
   // Turns rise in when a meeting opens, not on every live update.
   const list = $("transcript");
@@ -157,6 +168,7 @@ function renderMeeting() {
   renderTranscript();
   renderFile();
   renderTranslation();
+  renderAIPanel();
 }
 
 const DOC_ICON = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 1.5h-5a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h7a1 1 0 0 0 1-1V4.5z"/><path d="M9.5 1.5v3h3M5.5 8.5h5M5.5 11h5"/></svg>`;
@@ -246,11 +258,14 @@ function renderTranscript() {
   $("transcript").innerHTML = turns.map((t, i) => {
     if (t.kind === "gap") return `<div class="gap" role="separator">${esc(MT.gapText(current, t))}</div>`;
     const isLive = recent && i === turns.length - 1 && filter === "all" && !q;
-    return `<div class="turn">${avatar(t.speaker, colors[t.speaker] || COLORS[0])}<div>` +
+    const askId = (t.lines.find((l) => l.id) || {}).id || "";
+    const isSelected = !!askId && !!selectedQuestionId && t.lines.some((l) => l.id === selectedQuestionId);
+    return `<div class="turn${isSelected ? " selected-for-ai" : ""}">${avatar(t.speaker, colors[t.speaker] || COLORS[0])}<div>` +
       `<div class="head"><span class="who">${esc(t.speaker)}</span>` +
       `<time title="${esc(new Date(t.ts).toLocaleTimeString())}">${MT.clock(t.ts - current.startedAt)}</time>` +
       `${t.kind === "chat" ? '<span class="chat-pill" title="Typed in the call\'s chat">Chat</span>' : ""}` +
-      `${isLive ? '<span class="live-pill">Live</span>' : ""}</div>` +
+      `${isLive ? '<span class="live-pill">Live</span>' : ""}` +
+      `${askId ? `<button class="ask-turn" type="button" data-ask-id="${esc(askId)}" aria-pressed="${isSelected}" title="Select this turn for AI question answering">ถาม</button>` : ""}</div>` +
       `<p class="said">${highlight(t.lines.map((l) => l.text).join(" "))}</p>` +
       (t.lines.some((l) => translated(l)) ? `<p class="translation" lang="${esc(target)}">${highlight(t.lines.map(translated).filter(Boolean).join(" "))}</p>` : "") +
       `</div></div>`;
@@ -345,6 +360,265 @@ function bindTranslation() {
     else if (action === "now") chrome.runtime.sendMessage({ type: "translationNow" });
     else if (action === "retry") chrome.runtime.sendMessage({ type: "retryTranslation" });
   });
+}
+
+// --- ask AI about a spoken line, using files attached to this meeting ---------------------------------
+
+const AI_TEXT_EXTS = new Set(["txt", "md", "markdown", "csv", "tsv", "json", "xml", "log", "yaml", "yml"]);
+const AI_MAX_FILE_BYTES = 25 * 1024 * 1024;
+const AI_MAX_FILE_CHARS = 600_000;
+let pdfjsPromise = null;
+let aiFilesBusy = false;
+
+async function readAIFiles(id) {
+  const key = "ai:" + id;
+  const store = (await chrome.storage.local.get(key))[key];
+  return store && Array.isArray(store.files) ? store.files.filter((f) => f && typeof f.text === "string") : [];
+}
+
+function selectedAITurn() {
+  if (!selectedQuestionId) return null;
+  return MT.groupTurns(entries).find((t) => t.lines.some((l) => l.id === selectedQuestionId)) || null;
+}
+
+function clearAIAnswer() {
+  aiRequestSeq++;
+  if (aiAbort) { aiAbort.abort(); aiAbort = null; }
+  aiLoading = false; aiAnswer = null; aiError = "";
+}
+
+function fileExtension(name) {
+  const m = String(name || "").toLowerCase().match(/\.([a-z0-9]+)$/);
+  return m ? m[1] : "";
+}
+
+function loadPdfjs() {
+  if (!pdfjsPromise) {
+    pdfjsPromise = import(chrome.runtime.getURL("vendor/pdfjs/pdf.min.mjs")).then((pdfjs) => {
+      pdfjs.GlobalWorkerOptions.workerSrc = chrome.runtime.getURL("vendor/pdfjs/pdf.worker.min.mjs");
+      return pdfjs;
+    }).catch((err) => { pdfjsPromise = null; throw err; });
+  }
+  return pdfjsPromise;
+}
+
+async function extractPdfText(file) {
+  const pdfjs = await loadPdfjs();
+  const task = pdfjs.getDocument({
+    data: new Uint8Array(await file.arrayBuffer()),
+    cMapUrl: chrome.runtime.getURL("vendor/pdfjs/cmaps/"), cMapPacked: true,
+    standardFontDataUrl: chrome.runtime.getURL("vendor/pdfjs/standard_fonts/"),
+    wasmUrl: chrome.runtime.getURL("vendor/pdfjs/wasm/"),
+    iccUrl: chrome.runtime.getURL("vendor/pdfjs/iccs/"),
+    isEvalSupported: false,
+  });
+  const doc = await task.promise;
+  try {
+    const pages = [];
+    for (let n = 1; n <= doc.numPages; n++) {
+      const page = await doc.getPage(n);
+      const content = await page.getTextContent();
+      let text = "";
+      for (const item of content.items) {
+        if (!item.str) continue;
+        text += item.str + (item.hasEOL ? "\n" : " ");
+      }
+      text = text.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+      if (text) pages.push(`[Page ${n}]\n${text}`);
+    }
+    const joined = pages.join("\n\n").trim();
+    if (!joined) throw new Error("no selectable text was found (a scanned PDF needs OCR)");
+    return joined;
+  } finally { if (task && typeof task.destroy === "function") await task.destroy(); }
+}
+
+function htmlText(html) {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  doc.querySelectorAll("script, style, noscript, template, svg").forEach((el) => el.remove());
+  return (doc.body ? doc.body.textContent : "").replace(/\r/g, "").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+async function extractFileText(file) {
+  const ext = fileExtension(file.name);
+  if (ext === "pdf") return extractPdfText(file);
+  if (ext === "docx") return DOCX_IMPORT.textOf(await file.arrayBuffer());
+  if (ext === "html" || ext === "htm") return htmlText(await file.text());
+  if (AI_TEXT_EXTS.has(ext) || /^text\//.test(file.type || "")) return file.text();
+  throw new Error("unsupported file type — attach PDF, DOCX, TXT, MD, CSV, JSON, HTML, XML, YAML or log files");
+}
+
+async function addAIFiles(fileList) {
+  if (!current || !fileList.length) return;
+  if (aiFilesBusy) return;
+  aiFilesBusy = true;
+  const meetingId = current.id, status = $("aiFileStatus");
+  const input = $("aiFileInput"); input.disabled = true;
+  const added = [], failed = [];
+  try {
+    for (const [i, file] of fileList.entries()) {
+      status.textContent = fileList.length > 1 ? `Reading ${file.name} (${i + 1}/${fileList.length})…` : `Reading ${file.name}…`;
+      try {
+        if (file.size > AI_MAX_FILE_BYTES) throw new Error("larger than 25 MB");
+        let text = (await extractFileText(file)).trim();
+        if (!text) throw new Error("no readable text");
+        const truncated = text.length > AI_MAX_FILE_CHARS;
+        if (truncated) text = text.slice(0, AI_MAX_FILE_CHARS);
+        added.push({ id: crypto.randomUUID(), name: file.name, type: file.type || "", size: file.size,
+          chars: text.length, truncated, text, addedAt: Date.now() });
+      } catch (err) { failed.push(`${file.name}: ${err.message || err}`); }
+    }
+    if (current && current.id === meetingId && added.length) {
+      // Re-read in case another tab attached/removed a file while this one was being read.
+      const latest = await readAIFiles(meetingId);
+      aiFiles = [...latest.filter((f) => !added.some((a) => a.id === f.id)), ...added];
+      await chrome.storage.local.set({ ["ai:" + meetingId]: { files: aiFiles } });
+      clearAIAnswer();
+      renderAIPanel();
+    }
+    if (current && current.id === meetingId) {
+      status.textContent = failed.length ? `Couldn't attach ${failed.join("; ")}`
+        : added.length ? `Attached ${added.length} file${added.length === 1 ? "" : "s"}.`
+        : "No files were attached.";
+    }
+  } finally { aiFilesBusy = false; input.disabled = false; }
+}
+
+function renderAIPanel() {
+  if (!current) return;
+  const ready = MT_AI.configured(aiConfig);
+  $("aiSummary").textContent = `${aiFiles.length ? `${aiFiles.length} file${aiFiles.length === 1 ? "" : "s"} attached` : "No files attached"}` +
+    ` · ${ready ? MT_AI.providerName(aiConfig.provider) : "API key not set"}`;
+  $("aiFiles").innerHTML = aiFiles.map((f) => `<span class="ai-chip"><span class="name" title="${esc(f.name)}">${esc(f.name)}</span>` +
+    `<small>${Number(f.chars || 0).toLocaleString()} chars${f.truncated ? " · shortened" : ""}</small>` +
+    `<button type="button" data-remove-file="${esc(f.id)}" aria-label="Remove ${esc(f.name)}" title="Remove file">×</button></span>`).join("");
+  const turn = selectedAITurn();
+  $("aiQuestion").hidden = !turn;
+  if (turn) {
+    $("aiQuestionText").textContent = turn.lines.map((l) => l.text).join(" ");
+    $("aiQuestionNote").textContent = !ready ? "Add an AI API key in AI settings first."
+      : aiFiles.length ? `Uses ${aiFiles.length} attached file${aiFiles.length === 1 ? "" : "s"} + nearby transcript.`
+      : "No files attached: the answer will use the meeting transcript only.";
+  }
+  $("aiAnswerBtn").disabled = aiLoading;
+  $("aiAnswerBtn").textContent = aiLoading ? "กำลังตอบ…" : "ตอบคำถาม";
+  const answer = $("aiAnswer");
+  if (!aiLoading && !aiAnswer && !aiError) { answer.hidden = true; return; }
+  answer.hidden = false;
+  const title = $("aiAnswerTitle"), text = $("aiAnswerText"), sources = $("aiAnswerSources");
+  if (aiLoading) {
+    title.textContent = "Answering…"; text.className = "ai-answer-text"; text.textContent = "Reading the selected question, transcript and attached files…";
+    sources.textContent = ""; $("aiCopyAnswer").hidden = true; return;
+  }
+  if (aiError) {
+    title.textContent = "Couldn't answer"; text.className = "ai-answer-text error"; text.textContent = aiError;
+    sources.textContent = ""; $("aiCopyAnswer").hidden = true; return;
+  }
+  title.textContent = `Answer · ${MT_AI.providerName(aiAnswer.provider)} · ${aiAnswer.model}`;
+  text.className = "ai-answer-text"; text.textContent = aiAnswer.answer;
+  $("aiCopyAnswer").hidden = false;
+  const files = aiAnswer.usedFiles || [];
+  sources.textContent = `Used: nearby transcript${files.length ? " · " + files.map((f) => f.name + (f.totalParts > 1 ? ` (parts ${f.parts.join(", ")} of ${f.totalParts})` : "")).join(" · ") : " · no attached files"}`;
+}
+
+async function askAIQuestion() {
+  const turn = selectedAITurn();
+  if (!turn || aiLoading) return;
+  if (!MT_AI.configured(aiConfig)) {
+    $("aiQuestionNote").textContent = "Add an AI API key in AI settings first.";
+    setAISettingsOpen(true); $("aiKey").focus(); return;
+  }
+  const question = turn.lines.map((l) => l.text).join(" ");
+  const meetingId = current.id, qid = selectedQuestionId;
+  const seq = ++aiRequestSeq;
+  if (aiAbort) aiAbort.abort();
+  aiAbort = new AbortController(); aiLoading = true; aiError = ""; aiAnswer = null;
+  renderAIPanel();
+  try {
+    const language = MT_TX.languageOf(prefs.translateTo);
+    const answerLanguage = language ? `${language.native} (${language.name})` : "English";
+    const result = await MT_AI.answerQuestion({ config: aiConfig, meetingTitle: MT.title(current), entries, selectedId: qid,
+      question, files: aiFiles, answerLanguage, signal: aiAbort.signal });
+    if (seq !== aiRequestSeq || !current || current.id !== meetingId || selectedQuestionId !== qid) return;
+    aiAnswer = result; aiLoading = false; aiAbort = null; renderAIPanel();
+  } catch (err) {
+    if (seq !== aiRequestSeq) return;
+    aiLoading = false; aiAbort = null; aiError = (err && err.message) || String(err); renderAIPanel();
+  }
+}
+
+function syncAIProviderFields(replaceModel = false) {
+  const provider = $("aiProvider").value, model = $("aiModel");
+  if (replaceModel) {
+    const oldDefault = MT_AI.defaultModel(model.dataset.provider || "");
+    const value = model.value.trim();
+    if (!value || value === oldDefault) model.value = MT_AI.defaultModel(provider);
+  }
+  model.dataset.provider = provider;
+  model.placeholder = MT_AI.defaultModel(provider) || "Model name";
+  $("aiBaseWrap").hidden = provider !== "openai-compatible";
+}
+
+function syncAIFormFromConfig() {
+  const c = MT_AI.normalizeConfig(aiConfig);
+  $("aiProvider").value = c.provider;
+  $("aiModel").value = c.model;
+  $("aiKey").value = c.apiKey;
+  $("aiBaseUrl").value = c.baseUrl;
+  syncAIProviderFields(false);
+}
+
+function setAISettingsOpen(open) {
+  $("aiSettings").hidden = !open;
+  $("aiSettingsToggle").setAttribute("aria-expanded", String(open));
+  if (open) syncAIFormFromConfig();
+}
+
+function bindAI() {
+  for (const [id, provider] of Object.entries(MT_AI.PROVIDERS)) $("aiProvider").append(new Option(provider.name, id));
+  $("aiSettingsToggle").addEventListener("click", () => setAISettingsOpen($("aiSettings").hidden));
+  $("aiProvider").addEventListener("change", () => syncAIProviderFields(true));
+  $("aiSave").addEventListener("click", async () => {
+    const note = $("aiSettingsNote"); note.textContent = "";
+    let c;
+    try {
+      c = MT_AI.normalizeConfig({ provider: $("aiProvider").value, apiKey: $("aiKey").value.trim(),
+        model: $("aiModel").value.trim(), baseUrl: $("aiBaseUrl").value.trim() });
+      if (!c.apiKey) throw new Error("Paste your AI API key first.");
+      if (!c.model) throw new Error("Add the model name.");
+      if (c.provider === "openai-compatible") {
+        const pattern = MT_AI.customOriginPattern(c.baseUrl);
+        const granted = await chrome.permissions.request({ origins: [pattern] });
+        if (!granted) throw new Error("Chrome didn't grant access to that API URL.");
+      }
+    } catch (err) { note.textContent = err.message || String(err); return; }
+    await chrome.storage.local.set({ aiConfig: c });
+    aiConfig = c; note.textContent = "Saved in this Chrome profile. The API key is never included in exports.";
+    renderAIPanel();
+  });
+  $("aiFileInput").addEventListener("change", async (e) => {
+    const files = [...e.target.files]; e.target.value = "";
+    if (files.length) await addAIFiles(files);
+  });
+  $("aiFiles").addEventListener("click", async (e) => {
+    const btn = e.target.closest("[data-remove-file]"); if (!btn || !current) return;
+    const id = btn.dataset.removeFile, meetingId = current.id;
+    aiFiles = aiFiles.filter((f) => f.id !== id);
+    clearAIAnswer();
+    await chrome.storage.local.set({ ["ai:" + meetingId]: { files: aiFiles } });
+    renderAIPanel();
+  });
+  $("transcript").addEventListener("click", (e) => {
+    const btn = e.target.closest(".ask-turn"); if (!btn) return;
+    e.stopPropagation();
+    selectedQuestionId = btn.dataset.askId || null;
+    clearAIAnswer();
+    renderTranscript(); renderAIPanel();
+  });
+  $("aiClearQuestion").addEventListener("click", () => {
+    selectedQuestionId = null; clearAIAnswer(); renderTranscript(); renderAIPanel();
+  });
+  $("aiAnswerBtn").addEventListener("click", () => { askAIQuestion(); });
+  $("aiCopyAnswer").addEventListener("click", () => { if (aiAnswer) copy(aiAnswer.answer, "Answer copied"); });
 }
 
 // --- actions ------------------------------------------------------------------------------
@@ -495,6 +769,7 @@ function bindActions() {
   // Delete at once, with Undo, instead of a blocking "are you sure?" dialog.
   $("delete").addEventListener("click", async () => {
     const meta = current, lines = entries, file = await MT.getFile(meta.id);
+    const aiKey = "ai:" + meta.id, attachmentStore = (await chrome.storage.local.get(aiKey))[aiKey];
     await MT.deleteMeeting(meta.id);
     location.hash = "";
     toast(`Deleted “${MT.title(meta)}”`, {
@@ -504,6 +779,7 @@ function bindActions() {
         await MT.untrash(meta.id);
         if (meta.renamed) await MT.updateMeeting(meta.id, { title: meta.title, renamed: true });
         if (file) await MT.setFile(meta.id, file);
+        if (attachmentStore) await chrome.storage.local.set({ [aiKey]: attachmentStore });
         location.hash = encodeURIComponent(meta.id);
       },
     });
@@ -602,6 +878,16 @@ chrome.storage.onChanged.addListener(async (changes) => {
   if (changes.translationStatus) {
     txStatus = changes.translationStatus.newValue || null;
     if (current) renderTranslation();
+  }
+  if (changes.aiConfig) {
+    aiConfig = MT_AI.normalizeConfig(changes.aiConfig.newValue);
+    syncAIFormFromConfig();
+    renderAIPanel();
+  }
+  if (current && changes["ai:" + current.id]) {
+    aiFiles = ((changes["ai:" + current.id].newValue || {}).files || []).filter((f) => f && typeof f.text === "string");
+    clearAIAnswer();
+    renderAIPanel();
   }
 });
 
@@ -711,9 +997,13 @@ window.addEventListener("hashchange", route);
 (async () => {
   prefs = await MT.getSettings();
   txStatus = (await chrome.storage.local.get("translationStatus")).translationStatus || null;
+  aiConfig = MT_AI.normalizeConfig((await chrome.storage.local.get("aiConfig")).aiConfig);
   fillLanguageSelect();
   bindTranslation();
+  bindAI();
   bindActions();
+  syncAIFormFromConfig();
+  setAISettingsOpen(!MT_AI.configured(aiConfig));
   await loadLibrary();
   route();
   if (prefs.translateEnabled !== false) chrome.runtime.sendMessage({ type: "translationNow" }).catch(() => {});

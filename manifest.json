@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Meeting Transcripts",
-  "version": "2.8.0",
-  "description": "Records live captions of Google Meet, Microsoft Teams and Zoom calls, saving speech and on-device translations in the browser.",
+  "version": "2.9.0",
+  "description": "Records Google Meet, Teams and Zoom captions and translations, and answers selected questions from your attached files and API key.",
   "permissions": [
     "storage",
     "unlimitedStorage",
@@ -16,7 +16,15 @@
     "https://teams.live.com/*",
     "https://teams.cloud.microsoft/*",
     "https://*.zoom.us/wc/*",
-    "https://zoom.us/wc/*"
+    "https://zoom.us/wc/*",
+    "https://generativelanguage.googleapis.com/*",
+    "https://api.openai.com/*",
+    "https://api.anthropic.com/*"
+  ],
+  "optional_host_permissions": [
+    "https://*/*",
+    "http://localhost/*",
+    "http://127.0.0.1/*"
   ],
   "commands": {
     "toggle-pause": {
